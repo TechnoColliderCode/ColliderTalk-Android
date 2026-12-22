@@ -28,15 +28,26 @@ jobs:
           cp "$SDK/arm64-v8a/libTeamTalk5-jni.so" app/src/main/jniLibs/arm64-v8a/
           cp "$SDK/x86_64/libTeamTalk5-jni.so" app/src/main/jniLibs/x86_64/
 
-      - name: Set up SDK license (optional)
+      - name: Set up SDK license and signing key (optional)
         env:
           TT_NAME: ${{ secrets.TEAMTALK_REG_NAME }}
           TT_KEY: ${{ secrets.TEAMTALK_REG_KEY }}
+          CT_KEYSTORE_B64: ${{ secrets.COLLIDERTALK_KEYSTORE }}
+          CT_KEYSTORE_PASSWORD: ${{ secrets.COLLIDERTALK_KEYSTORE_PASSWORD }}
         run: |
+          KS_FILE=""
+          if [ -n "$CT_KEYSTORE_B64" ]; then
+            printf '%s' "$CT_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/collidertalk.p12"
+            KS_FILE="$RUNNER_TEMP/collidertalk.p12"
+            echo "Signing key decoded"
+          fi
           {
             echo "sdk.dir=$ANDROID_HOME"
             echo "TEAMTALK_REG_NAME=$TT_NAME"
             echo "TEAMTALK_REG_KEY=$TT_KEY"
+            echo "KEYSTORE_FILE=$KS_FILE"
+            echo "KEYSTORE_PASSWORD=$CT_KEYSTORE_PASSWORD"
+            echo "KEY_ALIAS=collidertalk"
           } >> local.properties
 
       - name: Write Windows default settings

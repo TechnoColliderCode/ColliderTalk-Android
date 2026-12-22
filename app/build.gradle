@@ -33,12 +33,31 @@ android {
         buildConfig true
     }
 
+    def ksFile = localProps.getProperty('KEYSTORE_FILE', '')
+    signingConfigs {
+        shared {
+            if (ksFile) {
+                storeFile file(ksFile)
+                storePassword localProps.getProperty('KEYSTORE_PASSWORD', '')
+                keyAlias localProps.getProperty('KEY_ALIAS', '')
+                keyPassword localProps.getProperty('KEYSTORE_PASSWORD', '')
+                storeType 'PKCS12'
+            }
+        }
+    }
+
     buildTypes {
         debug {
             minifyEnabled false
+            if (ksFile) {
+                signingConfig signingConfigs.shared
+            }
         }
         release {
             minifyEnabled false
+            if (ksFile) {
+                signingConfig signingConfigs.shared
+            }
         }
     }
 
