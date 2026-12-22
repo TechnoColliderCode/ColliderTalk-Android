@@ -1,0 +1,59 @@
+plugins {
+    id 'com.android.application'
+}
+
+def localProps = new Properties()
+def lp = rootProject.file('local.properties')
+if (lp.exists()) {
+    lp.withInputStream { localProps.load(it) }
+}
+def escape = { String s -> s.replace('\\', '\\\\').replace('"', '\\"') }
+def regName = escape(localProps.getProperty('TEAMTALK_REG_NAME', ''))
+def regKey = escape(localProps.getProperty('TEAMTALK_REG_KEY', ''))
+
+android {
+    namespace 'com.technocollider.collidertalk'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+
+    defaultConfig {
+        applicationId "com.technocollider.collidertalk"
+        minSdk 27
+        targetSdk 35
+        versionCode 1
+        versionName "0.1.0"
+        buildConfigField "String", "TEAMTALK_REG_NAME", "\"${regName}\""
+        buildConfigField "String", "TEAMTALK_REG_KEY", "\"${regKey}\""
+        ndk {
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+}
+
+dependencies {
+    implementation files('libs/TeamTalk5.jar')
+}

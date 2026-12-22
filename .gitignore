@@ -1,0 +1,9 @@
+/.gradle
+/.idea
+/build
+/app/build
+/local.properties
+/app/libs/TeamTalk5.jar
+/app/src/main/jniLibs/
+*.iml
+captures/

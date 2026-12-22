@@ -1,2 +1,113 @@
-# ColliderTalk-Android
-AN Android Version of ColliderTalk
+# ColliderTalk for Android
+
+An Android version of ColliderTalk, the TeamTalk 5 client.
+
+It uses the BearWare TeamTalk 5 SDK for Android (Java).
+
+## Main screen (GalCoy / WhatsApp style)
+
+Black background with green accents, and a 3-button bottom bar.
+
+- **Direct Messages** (left): placeholder page. TTCom monitors are not in this
+  build yet.
+- **Server List** (middle): the default page.
+  - Header: "Saved Servers" and a green "+ Add New Server" button.
+  - Server cards: dark card with a thin green border. Each card shows the server
+    name, the host, and `Channel: /...`.
+  - **Connect** button: full-width green button with a Wi-Fi icon.
+  - **Edit** button: dark gray button with a pencil icon. It opens the server
+    form filled with the saved values.
+  - **Delete** button: red button with a trash icon. It asks before deleting.
+  - Saved servers are kept on the device.
+- **Settings** (right): placeholder page. Settings are not in this build yet.
+
+The selected bottom button has a rounded green-tinted pill behind its icon and
+bold white text, like WhatsApp.
+
+### Add / Edit Server dialog
+
+Two tabs, same as before:
+
+- "Join Using TT Link": paste `tt://host:port/channel` or `teamtalk://...`.
+- "Join By Adding Server Information": Name, Host, TCP Port, UDP Port, Username,
+  Password, Channel.
+
+When editing, the dialog opens on the manual tab with the saved values.
+
+## Server screen (same parts as the Windows app)
+
+The server screen still uses the ColliderTalk dark theme from Windows:
+
+- Header: lightning icon, server name, `host:port`, "Chat" toggle, red "Leave".
+- Channel list with users under each channel. Tap a channel to join it.
+- Voice tiles: round avatar, name, status (Online / Speaking / Muted), status
+  message, Away/Question mode. Green border = talking, red = muted.
+- Chat panel: shown by the "Chat" toggle, with channel messages and input box.
+- Bottom control bar: round Mic button (red when off, green when on) and Deafen
+  button (mutes all sound and stops the mic).
+
+## Not in this build yet
+
+Camera, Record, Share Screen and Raise Hand buttons; encryption (TLS) UI; private
+messages; voice effects; file transfer and TT file import; media streaming;
+desktop view; TTCom monitors/direct messages; the Settings page.
+
+## Build the APK (free, in GitHub Actions)
+
+Each push to GitHub builds a debug APK. No Play Store account is needed.
+
+1. Push this repo to GitHub.
+2. Open the repo on GitHub. Click **Actions**.
+3. Click the latest **Build APK** run.
+4. Download the artifact **ColliderTalk-debug-apk**. Unzip it to get `app-debug.apk`.
+
+The workflow downloads the TeamTalk SDK from bearware.dk. The SDK files are not
+stored in this repo.
+
+### Optional: TeamTalk SDK license
+
+The SDK runs in 30-day trial mode without a license. To use your license:
+
+1. In the GitHub repo, go to **Settings -> Secrets and variables -> Actions**.
+2. Add two repository secrets:
+   - `TEAMTALK_REG_NAME`
+   - `TEAMTALK_REG_KEY`
+3. Run the workflow again.
+
+The values are the same `TEAMTALK_REG_NAME` and `TEAMTALK_REG_KEY` from the
+ColliderTalk Python `backend/config.py`. Do not commit them to the repo.
+
+## Install in an Android emulator
+
+1. Start your Android emulator (x86_64 image, Android 8.1 or newer).
+2. Drag `app-debug.apk` onto the emulator window, or run:
+
+   ```
+   adb install app-debug.apk
+   ```
+
+3. Open **ColliderTalk** in the emulator.
+4. Tap **+ Add New Server**, paste a TT link or enter the server details, then **Save**.
+5. Tap **Connect** on the server card.
+6. Tap the Mic button to allow the microphone and start sending voice.
+
+An emulator is for testing only. It is not under Family Link, so the APK installs
+there. To install on a real phone, a parent must approve the app in Family Link.
+
+## Local build (optional)
+
+Needs JDK 17 and the Android SDK (platform 35, build-tools 35.0.0).
+
+1. Put the TeamTalk SDK files in place:
+   - `app/libs/TeamTalk5.jar`
+   - `app/src/main/jniLibs/arm64-v8a/libTeamTalk5-jni.so`
+   - `app/src/main/jniLibs/x86_64/libTeamTalk5-jni.so`
+2. Add `sdk.dir=/path/to/android-sdk` to `local.properties`.
+3. Run `./gradlew assembleDebug`.
+
+The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+
+## Credits
+
+TeamTalk 5 SDK (c) BearWare.dk. Use of the SDK follows the BearWare TeamTalk 5
+SDK License Agreement.

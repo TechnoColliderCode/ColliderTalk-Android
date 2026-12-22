@@ -1,0 +1,789 @@
+package com.technocollider.collidertalk;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.GridLayout;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+import dk.bearware.Channel;
+import dk.bearware.ClientErrorMsg;
+import dk.bearware.ClientFlag;
+import dk.bearware.SoundDeviceConstants;
+import dk.bearware.SoundLevel;
+import dk.bearware.TeamTalk5;
+import dk.bearware.TeamTalkBase;
+import dk.bearware.TextMessage;
+import dk.bearware.TextMsgType;
+import dk.bearware.User;
+import dk.bearware.UserAccount;
+import dk.bearware.UserState;
+import dk.bearware.events.ClientEventListener;
+import dk.bearware.events.TeamTalkEventHandler;
+
+/**
+ * Server screen: header, channel sidebar, voice grid, chat panel and control bar.
+ * Same sections and look as the ColliderTalk server page on Windows, stacked for a phone screen.
+ */
+public class ServerActivity extends Activity implements
+        ClientEventListener.OnConnectSuccessListener,
+        ClientEventListener.OnConnectFailedListener,
+        ClientEventListener.OnConnectionLostListener,
+        ClientEventListener.OnCmdMyselfLoggedInListener,
+        ClientEventListener.OnCmdMyselfLoggedOutListener,
+        ClientEventListener.OnCmdUserLoggedInListener,
+        ClientEventListener.OnCmdUserLoggedOutListener,
+        ClientEventListener.OnCmdUserUpdateListener,
+        ClientEventListener.OnCmdUserJoinedChannelListener,
+        ClientEventListener.OnCmdUserLeftChannelListener,
+        ClientEventListener.OnCmdUserTextMessageListener,
+        ClientEventListener.OnCmdChannelNewListener,
+        ClientEventListener.OnCmdChannelUpdateListener,
+        ClientEventListener.OnCmdChannelRemoveListener,
+        ClientEventListener.OnCmdErrorListener,
+        ClientEventListener.OnUserStateChangeListener {
+
+    private static final int REQ_RECORD_AUDIO = 1002;
+    private static final int STATUSMODE_AWAY = 0x01;
+    private static final int STATUSMODE_QUESTION = 0x02;
+
+    private String host = "";
+    private String username = "";
+    private String password = "";
+    private String channelPath = "";
+    private String nickname = "";
+    private int tcpPort = 10333;
+    private int udpPort = 10333;
+    private boolean encrypted = false;
+
+    private TeamTalkBase ttclient;
+    private TeamTalkEventHandler eventHandler;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Map<Integer, User> users = new HashMap<>();
+    private final Map<Integer, Channel> channels = new HashMap<>();
+
+    private boolean loggedIn = false;
+    private boolean voiceOn = false;
+    private boolean deafened = false;
+    private int myChannelId = 0;
+
+    private TextView statusText;
+    private TextView chatToggle;
+    private TextView chatLog;
+    private LinearLayout chatPanel;
+    private LinearLayout channelList;
+    private GridLayout voiceGrid;
+    private EditText chatInput;
+    private ScrollView chatScroll;
+    private ImageButton micButton;
+    private ImageButton deafenButton;
+
+    private final Runnable pollEvents = new Runnable() {
+        @Override
+        public void run() {
+            if (ttclient != null) {
+                try {
+                    while (eventHandler.processEvent(ttclient, 0)) {
+                        // process all queued TeamTalk events
+                    }
+                } catch (Exception e) {
+                    appendChat("[error] " + e.getMessage());
+                }
+            }
+            handler.postDelayed(this, 100);
+        }
+    };
+
+    public static Intent newIntent(Context ctx, ServerStore.ServerEntry e) {
+        Intent i = new Intent(ctx, ServerActivity.class);
+        i.putExtra("name", e.name);
+        i.putExtra("host", e.host);
+        i.putExtra("tcpPort", e.tcpPort);
+        i.putExtra("udpPort", e.udpPort);
+        i.putExtra("username", e.username);
+        i.putExtra("password", e.password);
+        i.putExtra("channel", e.channel);
+        i.putExtra("nickname", e.nickname);
+        i.putExtra("encrypted", e.encrypted);
+        return i;
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_server);
+
+        Intent intent = getIntent();
+        String serverName = intent.getStringExtra("name");
+        host = nullToEmpty(intent.getStringExtra("host"));
+        username = nullToEmpty(intent.getStringExtra("username"));
+        password = nullToEmpty(intent.getStringExtra("password"));
+        channelPath = nullToEmpty(intent.getStringExtra("channel"));
+        nickname = nullToEmpty(intent.getStringExtra("nickname"));
+        tcpPort = intent.getIntExtra("tcpPort", 10333);
+        udpPort = intent.getIntExtra("udpPort", 10333);
+        encrypted = intent.getBooleanExtra("encrypted", false);
+
+        TextView serverTitle = findViewById(R.id.serverTitle);
+        TextView serverSub = findViewById(R.id.serverSub);
+        statusText = findViewById(R.id.statusText);
+        chatToggle = findViewById(R.id.chatToggle);
+        chatLog = findViewById(R.id.chatLog);
+        chatPanel = findViewById(R.id.chatPanel);
+        channelList = findViewById(R.id.channelList);
+        voiceGrid = findViewById(R.id.voiceGrid);
+        chatInput = findViewById(R.id.chatInput);
+        chatScroll = findViewById(R.id.chatScroll);
+        micButton = findViewById(R.id.micButton);
+        deafenButton = findViewById(R.id.deafenButton);
+
+        serverTitle.setText(TextUtils.isEmpty(serverName) ? host : serverName);
+        serverSub.setText(host + ":" + tcpPort);
+
+        try {
+            TeamTalk5.loadLibrary();
+        } catch (Throwable t) {
+            setStatus("TeamTalk SDK not loaded: " + t.getMessage());
+        }
+        if (!TextUtils.isEmpty(BuildConfig.TEAMTALK_REG_NAME)
+                && !TextUtils.isEmpty(BuildConfig.TEAMTALK_REG_KEY)) {
+            try {
+                TeamTalk5.setLicenseInformation(
+                        BuildConfig.TEAMTALK_REG_NAME, BuildConfig.TEAMTALK_REG_KEY);
+            } catch (Throwable t) {
+                appendChat("[license] " + t.getMessage());
+            }
+        }
+
+        ttclient = new TeamTalk5();
+        eventHandler = new TeamTalkEventHandler();
+        eventHandler.registerOnConnectSuccessListener(this, true);
+        eventHandler.registerOnConnectFailedListener(this, true);
+        eventHandler.registerOnConnectionLostListener(this, true);
+        eventHandler.registerOnCmdMyselfLoggedIn(this, true);
+        eventHandler.registerOnCmdMyselfLoggedOut(this, true);
+        eventHandler.registerOnCmdUserLoggedIn(this, true);
+        eventHandler.registerOnCmdUserLoggedOut(this, true);
+        eventHandler.registerOnCmdUserUpdate(this, true);
+        eventHandler.registerOnCmdUserJoinedChannel(this, true);
+        eventHandler.registerOnCmdUserLeftChannel(this, true);
+        eventHandler.registerOnCmdUserTextMessage(this, true);
+        eventHandler.registerOnCmdChannelNew(this, true);
+        eventHandler.registerOnCmdChannelUpdate(this, true);
+        eventHandler.registerOnCmdChannelRemove(this, true);
+        eventHandler.registerOnCmdError(this, true);
+        eventHandler.registerOnUserStateChange(this, true);
+
+        findViewById(R.id.leaveButton).setOnClickListener(v -> finish());
+        chatToggle.setOnClickListener(v -> toggleChat());
+        micButton.setOnClickListener(v -> toggleMic());
+        deafenButton.setOnClickListener(v -> toggleDeafen());
+        findViewById(R.id.sendButton).setOnClickListener(v -> sendChat());
+        chatInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
+                sendChat();
+                return true;
+            }
+            return false;
+        });
+
+        updateMicButton();
+        updateDeafenButton();
+        updateChatToggle();
+        rebuildAll();
+        handler.post(pollEvents);
+
+        setStatus("Connecting to " + host + "...");
+        boolean ok = ttclient.connect(host, tcpPort, udpPort, 0, 0, encrypted);
+        if (!ok) {
+            setStatus("Could not start connection");
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacks(pollEvents);
+        if (ttclient != null) {
+            try {
+                stopVoice();
+                ttclient.disconnect();
+                ttclient.closeSoundOutputDevice();
+                ttclient.closeTeamTalk();
+            } catch (Exception ignored) {
+            }
+            ttclient = null;
+        }
+        if (eventHandler != null) {
+            eventHandler.unregisterListener(this);
+        }
+        super.onDestroy();
+    }
+
+    private static String nullToEmpty(String s) {
+        return s == null ? "" : s;
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private void setStatus(String text) {
+        if (TextUtils.isEmpty(text)) {
+            statusText.setVisibility(View.GONE);
+        } else {
+            statusText.setText(text);
+            statusText.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void appendChat(String line) {
+        chatLog.append(line + "\n");
+        chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    // ---- Chat panel ----
+
+    private void toggleChat() {
+        chatPanel.setVisibility(chatPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+        updateChatToggle();
+        if (chatPanel.getVisibility() == View.VISIBLE) {
+            chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
+        }
+    }
+
+    private void updateChatToggle() {
+        chatToggle.setTextColor(chatPanel.getVisibility() == View.VISIBLE ? 0xFF00D4AA : 0xFF888888);
+    }
+
+    private void sendChat() {
+        if (ttclient == null || !loggedIn) {
+            return;
+        }
+        String text = chatInput.getText().toString().trim();
+        if (text.isEmpty()) {
+            return;
+        }
+        if (myChannelId == 0) {
+            appendChat("[chat] Join a channel first");
+            return;
+        }
+        TextMessage msg = new TextMessage();
+        msg.nMsgType = TextMsgType.MSGTYPE_CHANNEL;
+        msg.nChannelID = myChannelId;
+        msg.szMessage = text;
+        int cmdid = ttclient.doTextMessage(msg);
+        if (cmdid <= 0) {
+            appendChat("[chat] Send failed");
+        } else {
+            chatInput.setText("");
+        }
+    }
+
+    // ---- Voice controls ----
+
+    private void toggleMic() {
+        if (ttclient == null) {
+            return;
+        }
+        if (!loggedIn) {
+            appendChat("[voice] Connect and join a server first");
+            return;
+        }
+        if (voiceOn) {
+            stopVoice();
+        } else {
+            startVoice();
+        }
+    }
+
+    private void startVoice() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO);
+            return;
+        }
+        if (deafened) {
+            deafened = false;
+            ttclient.setSoundOutputMute(false);
+            updateDeafenButton();
+        }
+        if ((ttclient.getFlags() & ClientFlag.CLIENT_SNDINPUT_READY) == 0
+                && !ttclient.initSoundInputDevice(
+                        SoundDeviceConstants.TT_SOUNDDEVICE_ID_OPENSLES_DEFAULT)) {
+            appendChat("[voice] Microphone could not start");
+            return;
+        }
+        if (!ttclient.enableVoiceTransmission(true)) {
+            appendChat("[voice] Voice send could not start");
+            return;
+        }
+        voiceOn = true;
+        updateMicButton();
+        rebuildVoiceGrid();
+    }
+
+    private void stopVoice() {
+        if (ttclient != null && voiceOn) {
+            ttclient.enableVoiceTransmission(false);
+            ttclient.closeSoundInputDevice();
+        }
+        voiceOn = false;
+        updateMicButton();
+        if (voiceGrid != null) {
+            rebuildVoiceGrid();
+        }
+    }
+
+    private void toggleDeafen() {
+        if (ttclient == null) {
+            return;
+        }
+        deafened = !deafened;
+        if (deafened) {
+            stopVoice();
+            ttclient.setSoundOutputMute(true);
+        } else {
+            ttclient.setSoundOutputMute(false);
+        }
+        updateDeafenButton();
+        rebuildVoiceGrid();
+    }
+
+    private void updateMicButton() {
+        micButton.setBackgroundResource(voiceOn ? R.drawable.bg_round_on : R.drawable.bg_round_red);
+        micButton.setImageResource(voiceOn ? R.drawable.ic_mic : R.drawable.ic_mic_off);
+        micButton.setColorFilter(voiceOn ? 0xFF202124 : 0xFFFFFFFF);
+    }
+
+    private void updateDeafenButton() {
+        deafenButton.setBackgroundResource(deafened ? R.drawable.bg_round_red : R.drawable.bg_round_off);
+        deafenButton.setColorFilter(0xFFFFFFFF);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_RECORD_AUDIO && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startVoice();
+        } else {
+            appendChat("[voice] Microphone permission is needed to talk");
+        }
+    }
+
+    // ---- Channel list and voice grid ----
+
+    private String displayName(User u) {
+        if (!TextUtils.isEmpty(u.szNickname)) {
+            return u.szNickname;
+        }
+        if (!TextUtils.isEmpty(u.szUsername)) {
+            return u.szUsername;
+        }
+        return "#" + u.nUserID;
+    }
+
+    private List<User> usersInChannel(int channelId) {
+        List<User> list = new ArrayList<>();
+        if (channelId == 0) {
+            return list;
+        }
+        for (User u : users.values()) {
+            if (u.nChannelID == channelId) {
+                list.add(u);
+            }
+        }
+        Collections.sort(list, (a, b) ->
+                displayName(a).toLowerCase(Locale.ROOT).compareTo(displayName(b).toLowerCase(Locale.ROOT)));
+        return list;
+    }
+
+    private List<Channel> orderedChannels() {
+        List<Channel> roots = new ArrayList<>();
+        for (Channel c : channels.values()) {
+            if (c.nParentID == 0 || !channels.containsKey(c.nParentID)) {
+                roots.add(c);
+            }
+        }
+        Collections.sort(roots, (a, b) ->
+                String.valueOf(a.szName).toLowerCase(Locale.ROOT)
+                        .compareTo(String.valueOf(b.szName).toLowerCase(Locale.ROOT)));
+        List<Channel> out = new ArrayList<>();
+        Set<Integer> seen = new HashSet<>();
+        for (Channel c : roots) {
+            addTree(c, out, seen);
+        }
+        return out;
+    }
+
+    private void addTree(Channel c, List<Channel> out, Set<Integer> seen) {
+        if (c == null || seen.contains(c.nChannelID) || out.size() > 300) {
+            return;
+        }
+        seen.add(c.nChannelID);
+        out.add(c);
+        List<Channel> children = new ArrayList<>();
+        for (Channel other : channels.values()) {
+            if (other.nParentID == c.nChannelID) {
+                children.add(other);
+            }
+        }
+        Collections.sort(children, (a, b) ->
+                String.valueOf(a.szName).toLowerCase(Locale.ROOT)
+                        .compareTo(String.valueOf(b.szName).toLowerCase(Locale.ROOT)));
+        for (Channel ch : children) {
+            addTree(ch, out, seen);
+        }
+    }
+
+    private int depthOf(Channel c) {
+        int depth = 0;
+        int parentId = c.nParentID;
+        Set<Integer> seen = new HashSet<>();
+        while (parentId != 0 && channels.containsKey(parentId) && !seen.contains(parentId)) {
+            seen.add(parentId);
+            depth++;
+            parentId = channels.get(parentId).nParentID;
+        }
+        return depth;
+    }
+
+    private void rebuildAll() {
+        rebuildChannelList();
+        rebuildVoiceGrid();
+    }
+
+    private void rebuildChannelList() {
+        if (channelList == null || ttclient == null) {
+            return;
+        }
+        channelList.removeAllViews();
+        if (channels.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("No channels found");
+            empty.setTextColor(0xFF888888);
+            empty.setTextSize(12);
+            empty.setPadding(dp(20), dp(16), dp(20), dp(16));
+            channelList.addView(empty);
+            return;
+        }
+        int myId = ttclient.getMyUserID();
+        for (Channel c : orderedChannels()) {
+            int depth = depthOf(c);
+            TextView tv = new TextView(this);
+            tv.setText(c.szName);
+            tv.setTextSize(13);
+            tv.setTextColor(c.nChannelID == myChannelId ? 0xFF00D4AA : 0xFFE0E0E0);
+            if (c.nChannelID == myChannelId) {
+                tv.setTypeface(null, Typeface.BOLD);
+            }
+            tv.setPadding(dp(12 + depth * 14), dp(8), dp(12), dp(8));
+            tv.setBackgroundResource(R.drawable.bg_list_item);
+            final int cid = c.nChannelID;
+            tv.setOnClickListener(v -> joinChannelById(cid));
+            channelList.addView(tv);
+
+            for (User u : usersInChannel(c.nChannelID)) {
+                TextView uv = new TextView(this);
+                uv.setText("\u2022 " + displayName(u) + (u.nUserID == myId ? " (you)" : ""));
+                uv.setTextSize(12);
+                uv.setTextColor(0xFF888888);
+                uv.setPadding(dp(12 + depth * 14 + 16), dp(4), dp(12), dp(4));
+                channelList.addView(uv);
+            }
+        }
+    }
+
+    private void rebuildVoiceGrid() {
+        if (voiceGrid == null || ttclient == null) {
+            return;
+        }
+        voiceGrid.removeAllViews();
+        List<User> list = usersInChannel(myChannelId);
+        if (myChannelId == 0 || list.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("No one is here\nJoin a channel to start talking");
+            empty.setTextColor(0xFF888888);
+            empty.setTextSize(14);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(24), dp(40), dp(24), dp(40));
+            GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            lp.columnSpec = GridLayout.spec(0, 2);
+            voiceGrid.addView(empty, lp);
+            return;
+        }
+        int myId = ttclient.getMyUserID();
+        LayoutInflater inflater = LayoutInflater.from(this);
+        for (int i = 0; i < list.size(); i++) {
+            User u = list.get(i);
+            View tile = inflater.inflate(R.layout.item_voice_tile, null, false);
+            TextView avatar = tile.findViewById(R.id.tileAvatar);
+            TextView name = tile.findViewById(R.id.tileName);
+            TextView status = tile.findViewById(R.id.tileStatus);
+            TextView message = tile.findViewById(R.id.tileMessage);
+            TextView mode = tile.findViewById(R.id.tileMode);
+
+            boolean isMe = u.nUserID == myId;
+            boolean talking = isMe && voiceOn;
+            boolean userMuted = (u.uUserState & UserState.USERSTATE_MUTE_VOICE) != 0 && !isMe;
+            boolean mutedUi = userMuted || (isMe && deafened);
+
+            String label = displayName(u);
+            avatar.setText(label.isEmpty() ? "?" : label.substring(0, 1).toUpperCase(Locale.ROOT));
+            name.setText(label);
+            name.setTextColor(isMe ? 0xFF00D4AA : 0xFFE0E0E0);
+
+            if (talking) {
+                tile.setBackgroundResource(R.drawable.bg_tile_talk);
+                avatar.setBackgroundResource(R.drawable.bg_avatar_talk);
+                avatar.setTextColor(0xFF00D4AA);
+                status.setText("Speaking");
+                status.setTextColor(0xFF00D4AA);
+            } else if (mutedUi) {
+                tile.setBackgroundResource(R.drawable.bg_tile_muted);
+                avatar.setBackgroundResource(R.drawable.bg_avatar_muted);
+                avatar.setTextColor(0xFFEA4335);
+                status.setText("Muted");
+                status.setTextColor(0xFFEA4335);
+            } else {
+                tile.setBackgroundResource(R.drawable.bg_tile_idle);
+                avatar.setBackgroundResource(R.drawable.bg_avatar_idle);
+                avatar.setTextColor(0xFF888888);
+                status.setText("Online");
+                status.setTextColor(0xFF888888);
+            }
+
+            if (!TextUtils.isEmpty(u.szStatusMsg)) {
+                message.setVisibility(View.VISIBLE);
+                message.setText(u.szStatusMsg);
+            } else {
+                message.setVisibility(View.GONE);
+            }
+
+            int modeBits = u.nStatusMode & 0xFF;
+            String modeText = "";
+            if ((modeBits & STATUSMODE_AWAY) != 0) {
+                modeText = "Away";
+            } else if ((modeBits & STATUSMODE_QUESTION) != 0) {
+                modeText = "Question";
+            }
+            if (!modeText.isEmpty()) {
+                mode.setVisibility(View.VISIBLE);
+                mode.setText(modeText);
+            } else {
+                mode.setVisibility(View.GONE);
+            }
+
+            GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+            lp.width = 0;
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            lp.columnSpec = GridLayout.spec(i % 2, 1f);
+            lp.rowSpec = GridLayout.spec(i / 2);
+            int m = dp(4);
+            lp.setMargins(m, m, m, m);
+            voiceGrid.addView(tile, lp);
+        }
+    }
+
+    // ---- TeamTalk connection flow ----
+
+    private void joinConfiguredChannel() {
+        int chanId = 0;
+        if (!TextUtils.isEmpty(channelPath)) {
+            chanId = ttclient.getChannelIDFromPath(channelPath);
+        }
+        if (chanId <= 0) {
+            chanId = ttclient.getRootChannelID();
+        }
+        if (chanId <= 0) {
+            setStatus("No channel found");
+            return;
+        }
+        ttclient.doJoinChannelByID(chanId, "");
+    }
+
+    private void joinChannelById(int channelId) {
+        if (ttclient == null || !loggedIn || channelId <= 0 || channelId == myChannelId) {
+            return;
+        }
+        setStatus("Joining channel...");
+        ttclient.doJoinChannelByID(channelId, "");
+    }
+
+    // ---- TeamTalk event callbacks (called on the main thread by pollEvents) ----
+
+    @Override
+    public void onConnectSuccess() {
+        setStatus("Connected. Logging in...");
+        String nick = TextUtils.isEmpty(nickname) ? "ColliderTalk" : nickname;
+        int cmdid = ttclient.doLoginEx(nick, username, password, "ColliderTalk");
+        if (cmdid < 0) {
+            setStatus("Login could not start");
+        }
+    }
+
+    @Override
+    public void onConnectFailed() {
+        setStatus("Connect failed");
+        appendChat("[error] Connect failed");
+    }
+
+    @Override
+    public void onConnectionLost() {
+        stopVoice();
+        if (ttclient != null) {
+            ttclient.closeSoundOutputDevice();
+        }
+        loggedIn = false;
+        myChannelId = 0;
+        users.clear();
+        channels.clear();
+        rebuildAll();
+        setStatus("Connection lost");
+        appendChat("[error] Connection lost");
+    }
+
+    @Override
+    public void onCmdMyselfLoggedIn(int myUserId, UserAccount account) {
+        loggedIn = true;
+        appendChat("[status] Logged in");
+        joinConfiguredChannel();
+    }
+
+    @Override
+    public void onCmdMyselfLoggedOut() {
+        loggedIn = false;
+        setStatus("Logged out");
+    }
+
+    @Override
+    public void onCmdUserLoggedIn(User user) {
+        users.put(user.nUserID, user);
+        rebuildAll();
+    }
+
+    @Override
+    public void onCmdUserLoggedOut(User user) {
+        users.remove(user.nUserID);
+        rebuildAll();
+    }
+
+    @Override
+    public void onCmdUserUpdate(User user) {
+        users.put(user.nUserID, user);
+        rebuildAll();
+    }
+
+    @Override
+    public void onCmdUserJoinedChannel(User user) {
+        users.put(user.nUserID, user);
+        boolean me = user.nUserID == ttclient.getMyUserID();
+        if (me) {
+            myChannelId = user.nChannelID;
+            setStatus("");
+            if ((ttclient.getFlags() & ClientFlag.CLIENT_SNDOUTPUT_READY) == 0) {
+                ttclient.initSoundOutputDevice(
+                        SoundDeviceConstants.TT_SOUNDDEVICE_ID_OPENSLES_DEFAULT);
+                ttclient.setSoundOutputVolume(SoundLevel.SOUND_VOLUME_DEFAULT);
+            }
+            Channel c = channels.get(myChannelId);
+            String chName = c != null ? c.szName : ("#" + myChannelId);
+            appendChat("[status] Joined channel " + chName);
+        } else if (myChannelId != 0 && user.nChannelID == myChannelId) {
+            appendChat("[status] " + displayName(user) + " joined the channel");
+        }
+        rebuildAll();
+    }
+
+    @Override
+    public void onCmdUserLeftChannel(int channelId, User user) {
+        users.put(user.nUserID, user);
+        if (user.nUserID == ttclient.getMyUserID()) {
+            myChannelId = 0;
+        } else if (channelId == myChannelId) {
+            appendChat("[status] " + displayName(user) + " left the channel");
+        }
+        rebuildAll();
+    }
+
+    @Override
+    public void onCmdUserTextMessage(TextMessage msg) {
+        if (msg == null || msg.szMessage == null) {
+            return;
+        }
+        String name;
+        if (msg.nFromUserID == ttclient.getMyUserID()) {
+            name = "You";
+        } else {
+            User u = users.get(msg.nFromUserID);
+            name = u != null ? displayName(u)
+                    : (!TextUtils.isEmpty(msg.szFromUsername) ? msg.szFromUsername : "#" + msg.nFromUserID);
+        }
+        if (msg.nMsgType == TextMsgType.MSGTYPE_USER) {
+            appendChat("[private] " + name + ": " + msg.szMessage);
+        } else {
+            appendChat(name + ": " + msg.szMessage);
+        }
+    }
+
+    @Override
+    public void onCmdChannelNew(Channel channel) {
+        channels.put(channel.nChannelID, channel);
+        rebuildChannelList();
+    }
+
+    @Override
+    public void onCmdChannelUpdate(Channel channel) {
+        channels.put(channel.nChannelID, channel);
+        rebuildChannelList();
+    }
+
+    @Override
+    public void onCmdChannelRemove(Channel channel) {
+        channels.remove(channel.nChannelID);
+        rebuildChannelList();
+    }
+
+    @Override
+    public void onCmdError(int cmdId, ClientErrorMsg errmsg) {
+        String text = errmsg != null && errmsg.szErrorMsg != null ? errmsg.szErrorMsg : "unknown error";
+        appendChat("[error] " + text);
+        if (!loggedIn) {
+            setStatus("Server error: " + text);
+        }
+    }
+
+    @Override
+    public void onUserStateChange(User user) {
+        users.put(user.nUserID, user);
+        rebuildAll();
+    }
+}
