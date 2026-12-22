@@ -36,7 +36,9 @@ import dk.bearware.Channel;
 import dk.bearware.ClientErrorMsg;
 import dk.bearware.ClientFlag;
 import dk.bearware.SoundDeviceConstants;
+import dk.bearware.SoundDeviceEffects;
 import dk.bearware.SoundLevel;
+import dk.bearware.StreamType;
 import dk.bearware.TeamTalk5;
 import dk.bearware.TeamTalkBase;
 import dk.bearware.TextMessage;
@@ -84,6 +86,9 @@ public class ServerActivity extends Activity implements
 
     private TeamTalkBase ttclient;
     private TeamTalkEventHandler eventHandler;
+    private SettingsStore settings;
+    private boolean autoMicDone = false;
+    private boolean reconnecting = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<Integer, User> users = new HashMap<>();
     private final Map<Integer, Channel> channels = new HashMap<>();
@@ -120,6 +125,24 @@ public class ServerActivity extends Activity implements
         }
     };
 
+    private final Runnable reconnectRunnable = new Runnable() {
+        @Override
+        public void run() {
+            reconnecting = false;
+            if (isFinishing() || isDestroyed() || ttclient == null) {
+                return;
+            }
+            setStatus("Connecting to " + host + "...");
+            try {
+                ttclient.disconnect();
+            } catch (Exception ignored) {
+            }
+            if (!ttclient.connect(host, tcpPort, udpPort, 0, 0, encrypted)) {
+                setStatus("Could not start connection");
+            }
+        }
+    };
+
     public static Intent newIntent(Context ctx, ServerStore.ServerEntry e) {
         Intent i = new Intent(ctx, ServerActivity.class);
         i.putExtra("name", e.name);
@@ -149,6 +172,7 @@ public class ServerActivity extends Activity implements
         tcpPort = intent.getIntExtra("tcpPort", 10333);
         udpPort = intent.getIntExtra("udpPort", 10333);
         encrypted = intent.getBooleanExtra("encrypted", false);
+        settings = new SettingsStore(this);
 
         TextView serverTitle = findViewById(R.id.serverTitle);
         TextView serverSub = findViewById(R.id.serverSub);
@@ -229,6 +253,7 @@ public class ServerActivity extends Activity implements
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(pollEvents);
+        handler.removeCallbacks(reconnectRunnable);
         if (ttclient != null) {
             try {
                 stopVoice();
@@ -343,6 +368,7 @@ public class ServerActivity extends Activity implements
             appendChat("[voice] Voice send could not start");
             return;
         }
+        applyInputSettings();
         voiceOn = true;
         updateMicButton();
         rebuildVoiceGrid();
@@ -394,6 +420,56 @@ public class ServerActivity extends Activity implements
             startVoice();
         } else {
             appendChat("[voice] Microphone permission is needed to talk");
+        }
+    }
+
+    // ---- Voice settings from SettingsStore ----
+
+    private void applyOutputSettings() {
+        if (ttclient == null) {
+            return;
+        }
+        int volume = (int) Math.round(SoundLevel.SOUND_VOLUME_DEFAULT * (settings.outputVolume / 100.0));
+        ttclient.setSoundOutputVolume(
+                Math.max(0, Math.min(SoundLevel.SOUND_VOLUME_MAX, volume)));
+        SoundDeviceEffects fx = new SoundDeviceEffects();
+        fx.bEnableAGC = settings.agc;
+        fx.bEnableDenoise = settings.denoise;
+        fx.bEnableEchoCancellation = settings.echoCancellation;
+        try {
+            ttclient.setSoundDeviceEffects(fx);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void applyInputSettings() {
+        if (ttclient == null) {
+            return;
+        }
+        int gain = (int) Math.round(SoundLevel.SOUND_GAIN_DEFAULT * settings.inputGain);
+        ttclient.setSoundInputGainLevel(
+                Math.max(0, Math.min(SoundLevel.SOUND_GAIN_MAX, gain)));
+        ttclient.enableVoiceActivation(settings.voiceActivation);
+        int level = (int) Math.round(SoundLevel.SOUND_VOLUME_MAX * settings.voiceActivationLevel);
+        ttclient.setVoiceActivationLevel(
+                Math.max(0, Math.min(SoundLevel.SOUND_VOLUME_MAX, level)));
+    }
+
+    private void applyUserMutes() {
+        if (ttclient == null) {
+            return;
+        }
+        int myId = ttclient.getMyUserID();
+        for (User u : users.values()) {
+            if (u.nUserID == myId) {
+                continue;
+            }
+            if (settings.isVoiceMuted(host, tcpPort, u.szUsername)) {
+                ttclient.setUserMute(u.nUserID, StreamType.STREAMTYPE_VOICE, true);
+            }
+            if (settings.isMediaMuted(host, tcpPort, u.szUsername)) {
+                ttclient.setUserMute(u.nUserID, StreamType.STREAMTYPE_MEDIAFILE_AUDIO, true);
+            }
         }
     }
 
@@ -553,7 +629,9 @@ public class ServerActivity extends Activity implements
 
             boolean isMe = u.nUserID == myId;
             boolean talking = isMe && voiceOn;
-            boolean userMuted = (u.uUserState & UserState.USERSTATE_MUTE_VOICE) != 0 && !isMe;
+            boolean mutedBySettings = !isMe && settings.isVoiceMuted(host, tcpPort, u.szUsername);
+            boolean userMuted = ((u.uUserState & UserState.USERSTATE_MUTE_VOICE) != 0
+                    || mutedBySettings) && !isMe;
             boolean mutedUi = userMuted || (isMe && deafened);
 
             String label = displayName(u);
@@ -643,7 +721,10 @@ public class ServerActivity extends Activity implements
     @Override
     public void onConnectSuccess() {
         setStatus("Connected. Logging in...");
-        String nick = TextUtils.isEmpty(nickname) ? "ColliderTalk" : nickname;
+        String nick = !TextUtils.isEmpty(nickname) ? nickname : settings.displayName;
+        if (TextUtils.isEmpty(nick)) {
+            nick = "ColliderTalk";
+        }
         int cmdid = ttclient.doLoginEx(nick, username, password, "ColliderTalk");
         if (cmdid < 0) {
             setStatus("Login could not start");
@@ -667,15 +748,23 @@ public class ServerActivity extends Activity implements
         users.clear();
         channels.clear();
         rebuildAll();
-        setStatus("Connection lost");
         appendChat("[error] Connection lost");
+        if (settings.reconnect && !isFinishing() && !reconnecting) {
+            reconnecting = true;
+            setStatus("Connection lost. Reconnecting...");
+            handler.postDelayed(reconnectRunnable, 3000);
+        }
     }
 
     @Override
     public void onCmdMyselfLoggedIn(int myUserId, UserAccount account) {
         loggedIn = true;
         appendChat("[status] Logged in");
-        joinConfiguredChannel();
+        if (settings.autoJoinChannel) {
+            joinConfiguredChannel();
+        } else {
+            setStatus("Logged in. Tap a channel to join.");
+        }
     }
 
     @Override
@@ -687,6 +776,7 @@ public class ServerActivity extends Activity implements
     @Override
     public void onCmdUserLoggedIn(User user) {
         users.put(user.nUserID, user);
+        applyUserMutes();
         rebuildAll();
     }
 
@@ -712,7 +802,20 @@ public class ServerActivity extends Activity implements
             if ((ttclient.getFlags() & ClientFlag.CLIENT_SNDOUTPUT_READY) == 0) {
                 ttclient.initSoundOutputDevice(
                         SoundDeviceConstants.TT_SOUNDDEVICE_ID_OPENSLES_DEFAULT);
-                ttclient.setSoundOutputVolume(SoundLevel.SOUND_VOLUME_DEFAULT);
+            }
+            applyOutputSettings();
+            if (settings.deafen && !deafened) {
+                deafened = true;
+                ttclient.setSoundOutputMute(true);
+                updateDeafenButton();
+            }
+            if (!autoMicDone) {
+                autoMicDone = true;
+                if (settings.micEnabled && !deafened && !voiceOn
+                        && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                        == PackageManager.PERMISSION_GRANTED) {
+                    startVoice();
+                }
             }
             Channel c = channels.get(myChannelId);
             String chName = c != null ? c.szName : ("#" + myChannelId);
@@ -720,6 +823,7 @@ public class ServerActivity extends Activity implements
         } else if (myChannelId != 0 && user.nChannelID == myChannelId) {
             appendChat("[status] " + displayName(user) + " joined the channel");
         }
+        applyUserMutes();
         rebuildAll();
     }
 

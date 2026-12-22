@@ -112,14 +112,20 @@
                 android:textSize="22sp"
                 android:textStyle="bold" />
 
-            <TextView
+            <ScrollView
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:lineSpacingExtra="4dp"
-                android:text="Settings are not in this Android build yet."
-                android:textColor="@color/card_text_dim"
-                android:textSize="14sp" />
+                android:layout_height="0dp"
+                android:layout_marginTop="12dp"
+                android:layout_weight="1"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/settingsContent"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingBottom="16dp" />
+            </ScrollView>
         </LinearLayout>
     </FrameLayout>
 
