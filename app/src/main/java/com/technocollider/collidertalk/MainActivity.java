@@ -2,10 +2,7 @@ package com.technocollider.collidertalk;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ClipData;
-import android.content.Intent;
 import android.graphics.Typeface;
-import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -19,12 +16,7 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
-import android.widget.Toast;
 
-import java.io.BufferedReader;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.IntConsumer;
 
@@ -34,12 +26,9 @@ import java.util.function.IntConsumer;
  */
 public class MainActivity extends Activity {
 
-    private static final int REQ_IMPORT = 2001;
-
     private ServerStore store;
     private SettingsStore settings;
     private LinearLayout settingsContent;
-    private TextView importStatus;
     private LinearLayout serverCards;
     private View serversPage;
     private View dmPage;
@@ -67,6 +56,7 @@ public class MainActivity extends Activity {
 
         store = new ServerStore(this);
         settings = new SettingsStore(this);
+        DefaultSettings.installIfNeeded(this, store, settings);
         settingsContent = findViewById(R.id.settingsContent);
         serverCards = findViewById(R.id.serverCards);
         serversPage = findViewById(R.id.serversPage);
@@ -202,7 +192,6 @@ public class MainActivity extends Activity {
             return;
         }
         settingsContent.removeAllViews();
-        importStatus = null;
 
         addHint("Display name (used as your nickname on servers)");
         final EditText nameInput = new EditText(this);
@@ -277,30 +266,6 @@ public class MainActivity extends Activity {
             settings.save();
         });
         addHint("Muted users from Windows: " + settings.mutedVoice.size());
-
-        addSection("Import from Windows");
-        addHint("Pick ColliderTalk-Import.json, or pick the Windows servers.json and "
-                + "settings.json files. This copies your servers, display name, audio "
-                + "settings and muted users into this app.");
-        TextView importBtn = new TextView(this);
-        importBtn.setText("Import Windows settings");
-        importBtn.setBackgroundResource(R.drawable.bg_galcoy_green);
-        importBtn.setTextColor(0xFFFFFFFF);
-        importBtn.setTextSize(14);
-        importBtn.setTypeface(null, Typeface.BOLD);
-        importBtn.setGravity(Gravity.CENTER);
-        importBtn.setClickable(true);
-        importBtn.setFocusable(true);
-        int padV = dp(12);
-        importBtn.setPadding(dp(12), padV, dp(12), padV);
-        importBtn.setOnClickListener(v -> startImport());
-        settingsContent.addView(importBtn);
-
-        importStatus = new TextView(this);
-        importStatus.setTextColor(0xFF4ADE80);
-        importStatus.setTextSize(13);
-        importStatus.setPadding(0, dp(10), 0, 0);
-        settingsContent.addView(importStatus);
     }
 
     private void addSection(String title) {
@@ -361,74 +326,6 @@ public class MainActivity extends Activity {
         });
         settingsContent.addView(label);
         settingsContent.addView(bar);
-    }
-
-    private void startImport() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("*/*");
-        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        startActivityForResult(i, REQ_IMPORT);
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_IMPORT || resultCode != RESULT_OK || data == null) {
-            return;
-        }
-        List<Uri> uris = new ArrayList<>();
-        ClipData clip = data.getClipData();
-        if (clip != null) {
-            for (int i = 0; i < clip.getItemCount(); i++) {
-                uris.add(clip.getItemAt(i).getUri());
-            }
-        } else if (data.getData() != null) {
-            uris.add(data.getData());
-        }
-        int added = 0;
-        int updated = 0;
-        boolean settingsApplied = false;
-        String error = "";
-        for (Uri uri : uris) {
-            try {
-                SettingsImport.Result r = SettingsImport.applyText(store, settings, readUri(uri));
-                if (!r.ok) {
-                    error = r.error;
-                    continue;
-                }
-                added += r.serversAdded;
-                updated += r.serversUpdated;
-                settingsApplied |= r.settingsApplied;
-            } catch (Exception e) {
-                error = "Could not read file: " + e.getMessage();
-            }
-        }
-        buildSettingsUi();
-        String msg;
-        if (added == 0 && updated == 0 && !settingsApplied) {
-            msg = TextUtils.isEmpty(error) ? "Nothing imported." : error;
-            importStatus.setTextColor(0xFFEA4335);
-        } else {
-            msg = "Imported: " + added + " new server(s), " + updated + " updated"
-                    + (settingsApplied ? ", settings copied." : ".");
-            importStatus.setTextColor(0xFF4ADE80);
-        }
-        importStatus.setText(msg);
-        refreshServers();
-        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-    }
-
-    private String readUri(Uri uri) throws Exception {
-        StringBuilder sb = new StringBuilder();
-        try (InputStream in = getContentResolver().openInputStream(uri);
-             BufferedReader br = new BufferedReader(new InputStreamReader(in, "UTF-8"))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line).append('\n');
-            }
-        }
-        return sb.toString();
     }
 
     private int dp(int v) {

@@ -1,15 +1,26 @@
 package com.technocollider.collidertalk;
 
+import android.content.Context;
+import android.content.SharedPreferences;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.util.List;
 
 /**
- * Imports the desktop ColliderTalk files (servers.json, settings.json) or a combined file
- * with { "servers": [...], ...settings... } into the Android app.
+ * Installs the settings that come from the ColliderTalk desktop client.
+ * default_settings.json is placed in the APK assets at build time and is applied once
+ * on the first start of the app.
  */
-public class SettingsImport {
+public class DefaultSettings {
+
+    private static final String ASSET = "default_settings.json";
+    private static final String PREFS = "collidertalk_defaults";
+    private static final String KEY_INSTALLED = "installed";
 
     public static class Result {
         public int serversAdded = 0;
@@ -19,6 +30,34 @@ public class SettingsImport {
         public String error = "";
     }
 
+    public static void installIfNeeded(Context ctx, ServerStore store, SettingsStore settings) {
+        SharedPreferences prefs = ctx.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (prefs.getBoolean(KEY_INSTALLED, false)) {
+            return;
+        }
+        String text = null;
+        try (InputStream in = ctx.getAssets().open(ASSET);
+             BufferedReader br = new BufferedReader(new InputStreamReader(in, "UTF-8"))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            text = sb.toString();
+        } catch (Exception ignored) {
+            // This build has no default settings.
+        }
+        if (text == null || text.trim().isEmpty()) {
+            return;
+        }
+        Result r = applyText(store, settings, text);
+        if (r.ok) {
+            prefs.edit().putBoolean(KEY_INSTALLED, true).apply();
+        }
+    }
+
+    /** Reads the desktop servers.json / settings.json format, or a combined file. */
     public static Result applyText(ServerStore store, SettingsStore settings, String text) {
         Result r = new Result();
         String t = text == null ? "" : text.trim();
@@ -42,7 +81,7 @@ public class SettingsImport {
                     r.settingsApplied = true;
                 }
                 if (servers == null && !r.settingsApplied) {
-                    r.error = "No ColliderTalk settings found in this file.";
+                    r.error = "No ColliderTalk settings found.";
                     return r;
                 }
                 r.ok = true;
@@ -51,7 +90,7 @@ public class SettingsImport {
                 return r;
             }
         } catch (Exception e) {
-            r.error = "Could not read file: " + e.getMessage();
+            r.error = "Could not read settings: " + e.getMessage();
         }
         return r;
     }
