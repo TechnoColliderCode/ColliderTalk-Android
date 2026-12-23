@@ -9,11 +9,13 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
 import android.util.Base64;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -107,6 +109,12 @@ public class ServerActivity extends Activity implements
     private final Map<Integer, User> users = new HashMap<>();
     private final Map<Integer, Channel> channels = new HashMap<>();
     private final Map<String, Map<Integer, String>> pfpParts = new HashMap<>();
+    private final Set<Integer> expandedChannels = new HashSet<>();
+    private final Map<String, Bitmap> channelAvatars = new HashMap<>();
+    private static final int[] MEMBER_AVATAR_COLORS = {
+            0xFF5865F2, 0xFF3BA55D, 0xFFFAA81A, 0xFFED4245,
+            0xFFEB459E, 0xFF00B0F4, 0xFF9B59B6, 0xFF1ABC9C
+    };
     private long lastPfpSent = 0;
     private TextToSpeech ttsEngine;
     private boolean ttsReady = false;
@@ -829,7 +837,7 @@ public class ServerActivity extends Activity implements
         return list;
     }
 
-    private List<Channel> orderedChannels() {
+    private List<Channel> rootChannels() {
         List<Channel> roots = new ArrayList<>();
         for (Channel c : channels.values()) {
             if (c.nParentID == 0 || !channels.containsKey(c.nParentID)) {
@@ -837,46 +845,45 @@ public class ServerActivity extends Activity implements
             }
         }
         Collections.sort(roots, (a, b) ->
-                String.valueOf(a.szName).toLowerCase(Locale.ROOT)
-                        .compareTo(String.valueOf(b.szName).toLowerCase(Locale.ROOT)));
-        List<Channel> out = new ArrayList<>();
-        Set<Integer> seen = new HashSet<>();
-        for (Channel c : roots) {
-            addTree(c, out, seen);
-        }
-        return out;
+                String.valueOf(a.szName).compareTo(String.valueOf(b.szName)));
+        return roots;
     }
 
-    private void addTree(Channel c, List<Channel> out, Set<Integer> seen) {
-        if (c == null || seen.contains(c.nChannelID) || out.size() > 300) {
-            return;
-        }
-        seen.add(c.nChannelID);
-        out.add(c);
-        List<Channel> children = new ArrayList<>();
-        for (Channel other : channels.values()) {
-            if (other.nParentID == c.nChannelID) {
-                children.add(other);
+    private List<Channel> childChannels(int parentId) {
+        List<Channel> kids = new ArrayList<>();
+        for (Channel c : channels.values()) {
+            if (c.nParentID == parentId) {
+                kids.add(c);
             }
         }
-        Collections.sort(children, (a, b) ->
-                String.valueOf(a.szName).toLowerCase(Locale.ROOT)
-                        .compareTo(String.valueOf(b.szName).toLowerCase(Locale.ROOT)));
-        for (Channel ch : children) {
-            addTree(ch, out, seen);
-        }
+        Collections.sort(kids, (a, b) ->
+                String.valueOf(a.szName).compareTo(String.valueOf(b.szName)));
+        return kids;
     }
 
-    private int depthOf(Channel c) {
-        int depth = 0;
-        int parentId = c.nParentID;
-        Set<Integer> seen = new HashSet<>();
-        while (parentId != 0 && channels.containsKey(parentId) && !seen.contains(parentId)) {
-            seen.add(parentId);
-            depth++;
-            parentId = channels.get(parentId).nParentID;
+    private static boolean isVoiceChannel(Channel c) {
+        String n = c.szName == null ? "" : c.szName.toLowerCase(Locale.ROOT);
+        return n.contains("voice") || c.nMaxUsers > 0;
+    }
+
+    private static boolean hasPassword(Channel c) {
+        return c.bPassword || !TextUtils.isEmpty(c.szPassword);
+    }
+
+    /** Same channel icon as the Windows ColliderTalk channel list. */
+    private static String channelPrefix(Channel c) {
+        boolean voice = isVoiceChannel(c);
+        boolean pwd = hasPassword(c);
+        if (voice && pwd) {
+            return "\uD83D\uDD0A\uD83D\uDD12 ";
         }
-        return depth;
+        if (voice) {
+            return "\uD83D\uDD0A ";
+        }
+        if (pwd) {
+            return "# \uD83D\uDD12 ";
+        }
+        return "#  ";
     }
 
     private void rebuildAll() {
@@ -884,6 +891,7 @@ public class ServerActivity extends Activity implements
         rebuildVoiceGrid();
     }
 
+    /** Windows channel sidebar: channel tree with the people in each channel. */
     private void rebuildChannelList() {
         if (channelList == null || ttclient == null) {
             return;
@@ -899,45 +907,199 @@ public class ServerActivity extends Activity implements
             return;
         }
         int myId = ttclient.getMyUserID();
-        int rootId = ttclient.getRootChannelID();
-        for (Channel c : orderedChannels()) {
-            int depth = depthOf(c);
-            boolean active = c.nChannelID == myChannelId;
-            // Windows ColliderTalk channel list: computer icon for the root channel,
-            // folder icon for every other channel.
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(8 + depth * 14), dp(8), dp(12), dp(8));
-            row.setBackgroundResource(R.drawable.bg_list_item);
-            ImageView icon = new ImageView(this);
-            int iconSize = dp(18);
-            icon.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
-            icon.setImageResource(c.nChannelID == rootId
-                    ? R.drawable.ic_computer : R.drawable.ic_folder);
-            icon.setColorFilter(active ? 0xFF00D4AA : 0xFFB0B0B0);
-            row.addView(icon);
-            TextView tv = new TextView(this);
-            tv.setText(c.szName);
-            tv.setTextSize(13);
-            tv.setTextColor(active ? 0xFF00D4AA : 0xFFE0E0E0);
-            if (active) {
-                tv.setTypeface(null, Typeface.BOLD);
+        // Keep the channel I am in open, like Windows does.
+        if (myChannelId > 0) {
+            int cid = myChannelId;
+            Set<Integer> guard = new HashSet<>();
+            while (cid > 0 && channels.containsKey(cid) && guard.add(cid)
+                    && guard.size() <= 30) {
+                expandedChannels.add(cid);
+                cid = channels.get(cid).nParentID;
             }
-            tv.setPadding(dp(8), 0, 0, 0);
-            row.addView(tv);
-            final int cid = c.nChannelID;
-            row.setOnClickListener(v -> joinChannelById(cid));
-            channelList.addView(row);
+        }
+        for (Channel c : rootChannels()) {
+            addChannelNode(c, 0, myId, new HashSet<>());
+        }
+    }
 
-            for (User u : usersInChannel(c.nChannelID)) {
-                TextView uv = new TextView(this);
-                uv.setText("\u2022 " + displayName(u) + (u.nUserID == myId ? " (you)" : ""));
-                uv.setTextSize(12);
-                uv.setTextColor(0xFF888888);
-                uv.setPadding(dp(8 + depth * 14 + 26), dp(4), dp(12), dp(4));
-                channelList.addView(uv);
+    private void addChannelNode(Channel c, int depth, int myId, Set<Integer> seen) {
+        if (c == null || depth > 12 || !seen.add(c.nChannelID)) {
+            return;
+        }
+        List<User> members = usersInChannel(c.nChannelID);
+        List<Channel> kids = childChannels(c.nChannelID);
+        boolean topLevel = c.nParentID == 0 || !channels.containsKey(c.nParentID);
+        boolean hasKids = !members.isEmpty() || !kids.isEmpty();
+        // Top-level channels always stay open and have no close arrow.
+        boolean open = topLevel || expandedChannels.contains(c.nChannelID);
+        boolean active = c.nChannelID == myChannelId;
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(32));
+        row.setPadding(dp(4 + depth * 18), dp(6), dp(8), dp(6));
+        row.setBackgroundResource(active ? R.drawable.bg_channel_active : R.drawable.bg_list_item);
+        if (depth > 0) {
+            TextView arrow = new TextView(this);
+            arrow.setLayoutParams(new LinearLayout.LayoutParams(dp(16), dp(24)));
+            arrow.setGravity(Gravity.CENTER);
+            arrow.setTextSize(11);
+            arrow.setTextColor(0xFF888888);
+            if (hasKids) {
+                arrow.setText(open ? "\u25BE" : "\u25B8");
+                final int cid = c.nChannelID;
+                arrow.setOnClickListener(v -> {
+                    if (!expandedChannels.remove(cid)) {
+                        expandedChannels.add(cid);
+                    }
+                    rebuildChannelList();
+                });
             }
+            row.addView(arrow);
+        }
+        TextView tv = new TextView(this);
+        tv.setText(channelPrefix(c) + c.szName + "  (" + members.size() + ")");
+        tv.setTextSize(13);
+        tv.setTextColor(active ? 0xFF00D4AA : 0xFF888888);
+        if (active) {
+            tv.setTypeface(null, Typeface.BOLD);
+        }
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(tv);
+        row.setOnClickListener(v -> joinChannel(c));
+        channelList.addView(row);
+
+        if (!open) {
+            return;
+        }
+        for (User u : members) {
+            addMemberRow(u, depth + 1, myId);
+        }
+        for (Channel ch : kids) {
+            addChannelNode(ch, depth + 1, myId, seen);
+        }
+    }
+
+    private void addMemberRow(User u, int depth, int myId) {
+        boolean isMe = myId > 0 && u.nUserID == myId;
+        String raw = displayName(u).trim();
+        if (raw.isEmpty()) {
+            raw = "?";
+        }
+        String name = raw + (isMe ? " (you)" : "");
+        boolean talking = (u.uUserState & 1) != 0;
+        boolean muted = (u.uUserState & UserState.USERSTATE_MUTE_VOICE) != 0;
+        String prefix = talking ? "\uD83D\uDD0A " : (muted ? "\uD83D\uDD07 " : "\u2022 ");
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(32));
+        row.setPadding(dp(4 + depth * 18), dp(4), dp(8), dp(4));
+        row.setBackgroundResource(R.drawable.bg_list_item);
+
+        int sz = dp(20);
+        Bitmap bmp = memberAvatar(u, raw, isMe);
+        if (bmp != null) {
+            ImageView iv = new ImageView(this);
+            iv.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
+            iv.setImageDrawable(Avatars.circle(bmp, sz));
+            row.addView(iv);
+        } else {
+            TextView av = new TextView(this);
+            av.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            int sum = 0;
+            for (int i = 0; i < raw.length(); i++) {
+                sum += raw.charAt(i);
+            }
+            g.setColor(MEMBER_AVATAR_COLORS[sum % MEMBER_AVATAR_COLORS.length]);
+            av.setBackground(g);
+            av.setGravity(Gravity.CENTER);
+            av.setText(raw.substring(0, 1).toUpperCase(Locale.ROOT));
+            av.setTextColor(0xFFFFFFFF);
+            av.setTextSize(10);
+            av.setTypeface(null, Typeface.BOLD);
+            row.addView(av);
+        }
+
+        TextView tv = new TextView(this);
+        tv.setText(prefix + name);
+        tv.setTextSize(13);
+        tv.setTextColor(isMe ? 0xFF00D4AA : 0xFF888888);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = dp(6);
+        tv.setLayoutParams(lp);
+        row.addView(tv);
+
+        if (!isMe) {
+            row.setOnClickListener(v -> openPrivateWith(u));
+        }
+        channelList.addView(row);
+    }
+
+    private Bitmap memberAvatar(User u, String rawName, boolean isMe) {
+        String key = isMe ? "me" : "u:" + Avatars.safeName(u.szUsername == null ? rawName : u.szUsername);
+        if (channelAvatars.containsKey(key)) {
+            return channelAvatars.get(key);
+        }
+        Bitmap bmp = null;
+        try {
+            File f = isMe ? Avatars.profileFile(this)
+                    : Avatars.avatarFile(this, u.szUsername == null ? rawName : u.szUsername);
+            if (f.isFile()) {
+                bmp = Avatars.decodeFile(f.getAbsolutePath());
+            }
+        } catch (Throwable ignored) {
+        }
+        channelAvatars.put(key, bmp);
+        return bmp;
+    }
+
+    /** Tap a person in the channel list to open a private message, like Windows. */
+    private void openPrivateWith(User u) {
+        if (ttclient == null || u == null) {
+            return;
+        }
+        privateTargetId = u.nUserID;
+        if (privateTarget != null) {
+            privateTarget.setText("To: " + displayName(u) + " \u25BE");
+        }
+        showTab(3);
+    }
+
+    private void joinChannel(Channel c) {
+        if (ttclient == null || !loggedIn || c == null || c.nChannelID <= 0) {
+            return;
+        }
+        if (c.nChannelID == myChannelId) {
+            return;
+        }
+        if (hasPassword(c)) {
+            final EditText input = new EditText(this);
+            input.setHint("Channel password");
+            input.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            new AlertDialog.Builder(this)
+                    .setTitle("Join " + c.szName)
+                    .setView(input)
+                    .setPositiveButton("Join", (d, w) -> {
+                        String pwd = input.getText().toString();
+                        expandedChannels.add(c.nChannelID);
+                        setStatus("Joining channel...");
+                        ttclient.doJoinChannelByID(c.nChannelID, pwd);
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        } else {
+            expandedChannels.add(c.nChannelID);
+            joinChannelById(c.nChannelID);
         }
     }
 
