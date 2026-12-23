@@ -297,9 +297,9 @@ public class ServerActivity extends Activity implements
         eventHandler.registerOnUserStateChange(this, true);
 
         findViewById(R.id.leaveButton).setOnClickListener(v -> finish());
-        tabChannels.setOnClickListener(v -> showTab(0));
-        tabPeople.setOnClickListener(v -> showTab(1));
-        tabChat.setOnClickListener(v -> showTab(2));
+        tabChat.setOnClickListener(v -> showTab(0));
+        tabChannels.setOnClickListener(v -> showTab(1));
+        tabPeople.setOnClickListener(v -> showTab(2));
         tabPrivate.setOnClickListener(v -> showTab(3));
         tabMedia.setOnClickListener(v -> showTab(4));
         tabFiles.setOnClickListener(v -> showTab(5));
@@ -337,7 +337,7 @@ public class ServerActivity extends Activity implements
 
         updateMicButton();
         updateDeafenButton();
-        showTab(0);
+        showTab(1);
         rebuildAll();
         handler.post(pollEvents);
 
@@ -437,9 +437,9 @@ public class ServerActivity extends Activity implements
 
     private void showTab(int index) {
         currentTab = index;
-        pageChannels.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
-        pagePeople.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
-        pageChat.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
+        pageChat.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
+        pageChannels.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
+        pagePeople.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
         pagePrivate.setVisibility(index == 3 ? View.VISIBLE : View.GONE);
         pagePlaceholder.setVisibility(index >= 4 ? View.VISIBLE : View.GONE);
         if (index == 4) {
@@ -454,14 +454,14 @@ public class ServerActivity extends Activity implements
         }
         int accent = 0xFF00D4AA;
         int dim = 0xFF888888;
-        tabChannels.setColorFilter(currentTab == 0 ? accent : dim);
-        tabPeople.setColorFilter(currentTab == 1 ? accent : dim);
-        tabChat.setColorFilter(currentTab == 2 ? accent : dim);
+        tabChat.setColorFilter(currentTab == 0 ? accent : dim);
+        tabChannels.setColorFilter(currentTab == 1 ? accent : dim);
+        tabPeople.setColorFilter(currentTab == 2 ? accent : dim);
         tabPrivate.setColorFilter(currentTab == 3 ? accent : dim);
         tabMedia.setColorFilter(currentTab == 4 ? accent : dim);
         tabFiles.setColorFilter(currentTab == 5 ? accent : dim);
         tabStreaming.setColorFilter(currentTab == 6 ? accent : dim);
-        if (index == 2) {
+        if (index == 0) {
             chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
         } else if (index == 3) {
             privateScroll.post(() -> privateScroll.fullScroll(View.FOCUS_DOWN));

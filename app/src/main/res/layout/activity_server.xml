@@ -80,6 +80,17 @@
         android:paddingEnd="4dp">
 
         <ImageButton
+            android:id="@+id/tabChat"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@android:color/transparent"
+            android:contentDescription="Chat Messages"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_chat" />
+
+        <ImageButton
             android:id="@+id/tabChannels"
             android:layout_width="0dp"
             android:layout_height="match_parent"
@@ -100,17 +111,6 @@
             android:padding="10dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_people" />
-
-        <ImageButton
-            android:id="@+id/tabChat"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@android:color/transparent"
-            android:contentDescription="Chat Messages"
-            android:padding="10dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_chat" />
 
         <ImageButton
             android:id="@+id/tabPrivate"
