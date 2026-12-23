@@ -23,6 +23,7 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.GridLayout;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -127,12 +128,14 @@ public class ServerActivity extends Activity implements
 
     // Top icon tab bar and its pages
     private ImageButton tabChannels;
+    private ImageButton tabPeople;
     private ImageButton tabChat;
     private ImageButton tabPrivate;
     private ImageButton tabMedia;
     private ImageButton tabFiles;
     private ImageButton tabStreaming;
     private View pageChannels;
+    private View pagePeople;
     private View pageChat;
     private View pagePrivate;
     private View pagePlaceholder;
@@ -237,12 +240,14 @@ public class ServerActivity extends Activity implements
         deafenButton = findViewById(R.id.deafenButton);
 
         tabChannels = findViewById(R.id.tabChannels);
+        tabPeople = findViewById(R.id.tabPeople);
         tabChat = findViewById(R.id.tabChat);
         tabPrivate = findViewById(R.id.tabPrivate);
         tabMedia = findViewById(R.id.tabMedia);
         tabFiles = findViewById(R.id.tabFiles);
         tabStreaming = findViewById(R.id.tabStreaming);
         pageChannels = findViewById(R.id.pageChannels);
+        pagePeople = findViewById(R.id.pagePeople);
         pageChat = findViewById(R.id.pageChat);
         pagePrivate = findViewById(R.id.pagePrivate);
         pagePlaceholder = findViewById(R.id.pagePlaceholder);
@@ -293,11 +298,23 @@ public class ServerActivity extends Activity implements
 
         findViewById(R.id.leaveButton).setOnClickListener(v -> finish());
         tabChannels.setOnClickListener(v -> showTab(0));
-        tabChat.setOnClickListener(v -> showTab(1));
-        tabPrivate.setOnClickListener(v -> showTab(2));
-        tabMedia.setOnClickListener(v -> showTab(3));
-        tabFiles.setOnClickListener(v -> showTab(4));
-        tabStreaming.setOnClickListener(v -> showTab(5));
+        tabPeople.setOnClickListener(v -> showTab(1));
+        tabChat.setOnClickListener(v -> showTab(2));
+        tabPrivate.setOnClickListener(v -> showTab(3));
+        tabMedia.setOnClickListener(v -> showTab(4));
+        tabFiles.setOnClickListener(v -> showTab(5));
+        tabStreaming.setOnClickListener(v -> showTab(6));
+        CallService.setListener(new CallService.Listener() {
+            @Override
+            public void onCallMuteToggle() {
+                toggleMic();
+            }
+
+            @Override
+            public void onCallLeave() {
+                finish();
+            }
+        });
         privateTarget.setOnClickListener(v -> pickPrivateTarget());
         findViewById(R.id.privateSend).setOnClickListener(v -> sendPrivate());
         privateInput.setOnEditorActionListener((v, actionId, event) -> {
@@ -345,6 +362,7 @@ public class ServerActivity extends Activity implements
             }
             ttclient = null;
         }
+        CallService.setListener(null);
         CallService.stop(this);
         if (ttsEngine != null) {
             try {
@@ -420,30 +438,32 @@ public class ServerActivity extends Activity implements
     private void showTab(int index) {
         currentTab = index;
         pageChannels.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
-        pageChat.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
-        pagePrivate.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
-        pagePlaceholder.setVisibility(index >= 3 ? View.VISIBLE : View.GONE);
-        if (index == 3) {
+        pagePeople.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
+        pageChat.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
+        pagePrivate.setVisibility(index == 3 ? View.VISIBLE : View.GONE);
+        pagePlaceholder.setVisibility(index >= 4 ? View.VISIBLE : View.GONE);
+        if (index == 4) {
             placeholderTitle.setText("Media");
             placeholderText.setText("Media file playback is not in this Android build yet.");
-        } else if (index == 4) {
+        } else if (index == 5) {
             placeholderTitle.setText("Files");
             placeholderText.setText("The server file list and file transfer are not in this Android build yet.");
-        } else if (index == 5) {
+        } else if (index == 6) {
             placeholderTitle.setText("Streaming");
             placeholderText.setText("Media streaming is not in this Android build yet.");
         }
         int accent = 0xFF00D4AA;
         int dim = 0xFF888888;
         tabChannels.setColorFilter(currentTab == 0 ? accent : dim);
-        tabChat.setColorFilter(currentTab == 1 ? accent : dim);
-        tabPrivate.setColorFilter(currentTab == 2 ? accent : dim);
-        tabMedia.setColorFilter(currentTab == 3 ? accent : dim);
-        tabFiles.setColorFilter(currentTab == 4 ? accent : dim);
-        tabStreaming.setColorFilter(currentTab == 5 ? accent : dim);
-        if (index == 1) {
+        tabPeople.setColorFilter(currentTab == 1 ? accent : dim);
+        tabChat.setColorFilter(currentTab == 2 ? accent : dim);
+        tabPrivate.setColorFilter(currentTab == 3 ? accent : dim);
+        tabMedia.setColorFilter(currentTab == 4 ? accent : dim);
+        tabFiles.setColorFilter(currentTab == 5 ? accent : dim);
+        tabStreaming.setColorFilter(currentTab == 6 ? accent : dim);
+        if (index == 2) {
             chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
-        } else if (index == 2) {
+        } else if (index == 3) {
             privateScroll.post(() -> privateScroll.fullScroll(View.FOCUS_DOWN));
         }
     }
@@ -879,27 +899,43 @@ public class ServerActivity extends Activity implements
             return;
         }
         int myId = ttclient.getMyUserID();
+        int rootId = ttclient.getRootChannelID();
         for (Channel c : orderedChannels()) {
             int depth = depthOf(c);
+            boolean active = c.nChannelID == myChannelId;
+            // Windows ColliderTalk channel list: computer icon for the root channel,
+            // folder icon for every other channel.
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8 + depth * 14), dp(8), dp(12), dp(8));
+            row.setBackgroundResource(R.drawable.bg_list_item);
+            ImageView icon = new ImageView(this);
+            int iconSize = dp(18);
+            icon.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
+            icon.setImageResource(c.nChannelID == rootId
+                    ? R.drawable.ic_computer : R.drawable.ic_folder);
+            icon.setColorFilter(active ? 0xFF00D4AA : 0xFFB0B0B0);
+            row.addView(icon);
             TextView tv = new TextView(this);
             tv.setText(c.szName);
             tv.setTextSize(13);
-            tv.setTextColor(c.nChannelID == myChannelId ? 0xFF00D4AA : 0xFFE0E0E0);
-            if (c.nChannelID == myChannelId) {
+            tv.setTextColor(active ? 0xFF00D4AA : 0xFFE0E0E0);
+            if (active) {
                 tv.setTypeface(null, Typeface.BOLD);
             }
-            tv.setPadding(dp(12 + depth * 14), dp(8), dp(12), dp(8));
-            tv.setBackgroundResource(R.drawable.bg_list_item);
+            tv.setPadding(dp(8), 0, 0, 0);
+            row.addView(tv);
             final int cid = c.nChannelID;
-            tv.setOnClickListener(v -> joinChannelById(cid));
-            channelList.addView(tv);
+            row.setOnClickListener(v -> joinChannelById(cid));
+            channelList.addView(row);
 
             for (User u : usersInChannel(c.nChannelID)) {
                 TextView uv = new TextView(this);
                 uv.setText("\u2022 " + displayName(u) + (u.nUserID == myId ? " (you)" : ""));
                 uv.setTextSize(12);
                 uv.setTextColor(0xFF888888);
-                uv.setPadding(dp(12 + depth * 14 + 16), dp(4), dp(12), dp(4));
+                uv.setPadding(dp(8 + depth * 14 + 26), dp(4), dp(12), dp(4));
                 channelList.addView(uv);
             }
         }

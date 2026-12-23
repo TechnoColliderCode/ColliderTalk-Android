@@ -27,6 +27,22 @@ public class CallService extends Service {
 
     private static final String CHANNEL = "call";
     private static final int NOTE_ID = 4102;
+    public static final String ACTION_MUTE =
+            "com.technocollider.collidertalk.call.ACTION_MUTE";
+    public static final String ACTION_LEAVE =
+            "com.technocollider.collidertalk.call.ACTION_LEAVE";
+
+    /** ServerActivity listens here for the Mute and Leave buttons in the call notification. */
+    public interface Listener {
+        void onCallMuteToggle();
+        void onCallLeave();
+    }
+
+    private static volatile Listener listener;
+
+    public static void setListener(Listener l) {
+        listener = l;
+    }
 
     private static volatile boolean alive;
     private static volatile boolean micOn;
@@ -179,6 +195,21 @@ public class CallService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? null : intent.getAction();
+        if (ACTION_MUTE.equals(action)) {
+            Listener l = listener;
+            if (l != null) {
+                l.onCallMuteToggle();
+            }
+        } else if (ACTION_LEAVE.equals(action)) {
+            Listener l = listener;
+            if (l != null) {
+                l.onCallLeave();
+            } else {
+                stop(this);
+                return START_NOT_STICKY;
+            }
+        }
         goForeground();
         return START_STICKY;
     }
@@ -209,6 +240,10 @@ public class CallService extends Service {
                 new Intent(c, ServerActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 piFlags);
         Notification.Builder b = new Notification.Builder(c, CHANNEL);
+        PendingIntent mute = PendingIntent.getService(c, 3,
+                new Intent(c, CallService.class).setAction(ACTION_MUTE), piFlags);
+        PendingIntent leave = PendingIntent.getService(c, 4,
+                new Intent(c, CallService.class).setAction(ACTION_LEAVE), piFlags);
         b.setSmallIcon(R.drawable.ic_mic)
                 .setContentTitle("ColliderTalk call")
                 .setContentText(text)
@@ -216,7 +251,10 @@ public class CallService extends Service {
                 .setOngoing(true)
                 .setShowWhen(false)
                 .setCategory(Notification.CATEGORY_CALL)
-                .setVisibility(Notification.VISIBILITY_PUBLIC);
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .addAction(micOn ? R.drawable.ic_mic_off : R.drawable.ic_mic,
+                        micOn ? "Mute" : "Unmute", mute)
+                .addAction(R.drawable.ic_call_end, "Leave", leave);
         if (Build.VERSION.SDK_INT >= 31) {
             b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         }

@@ -88,7 +88,18 @@
             android:contentDescription="Channels"
             android:padding="10dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/ic_list" />
+            android:src="@drawable/ic_folder" />
+
+        <ImageButton
+            android:id="@+id/tabPeople"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@android:color/transparent"
+            android:contentDescription="People in the voice channel"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_people" />
 
         <ImageButton
             android:id="@+id/tabChat"
@@ -169,54 +180,29 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <!-- Channels + voice grid -->
+        <!-- Channels only -->
         <LinearLayout
             android:id="@+id/pageChannels"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:background="@color/bg_secondary"
             android:orientation="vertical">
 
-            <!-- Channel sidebar -->
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@color/bg_secondary"
-                android:orientation="vertical">
+                android:layout_height="40dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp">
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="40dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Channels"
-                        android:textColor="@color/text"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:background="@color/border" />
-
-                <ScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="120dp">
-
-                    <LinearLayout
-                        android:id="@+id/channelList"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:paddingTop="4dp"
-                        android:paddingBottom="4dp" />
-                </ScrollView>
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Channels"
+                    android:textColor="@color/text"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
             <View
@@ -224,13 +210,35 @@
                 android:layout_height="1dp"
                 android:background="@color/border" />
 
-            <!-- Voice grid -->
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1">
+
+                <LinearLayout
+                    android:id="@+id/channelList"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="4dp" />
+            </ScrollView>
+        </LinearLayout>
+
+        <!-- People in the voice channel -->
+        <LinearLayout
+            android:id="@+id/pagePeople"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/bg_secondary"
+            android:orientation="vertical"
+            android:visibility="gone">
+
             <ScrollView
                 android:id="@+id/voiceScroll"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_weight="1"
-                android:background="@color/bg_secondary">
+                android:layout_weight="1">
 
                 <LinearLayout
                     android:layout_width="match_parent"
