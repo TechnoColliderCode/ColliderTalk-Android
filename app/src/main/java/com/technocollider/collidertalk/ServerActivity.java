@@ -112,6 +112,7 @@ public class ServerActivity extends Activity implements
     private boolean loggedIn = false;
     private boolean voiceOn = false;
     private boolean deafened = false;
+    private boolean duplexMode = false;
     private int myChannelId = 0;
 
     private TextView statusText;
@@ -336,7 +337,7 @@ public class ServerActivity extends Activity implements
             try {
                 stopVoice();
                 ttclient.disconnect();
-                ttclient.closeSoundOutputDevice();
+                closeAudio();
                 ttclient.closeTeamTalk();
             } catch (Exception ignored) {
             }
@@ -552,6 +553,11 @@ public class ServerActivity extends Activity implements
             ttclient.setSoundOutputMute(false);
             updateDeafenButton();
         }
+        if (settings.echoCancellation && !duplexMode
+                && (ttclient.getFlags() & ClientFlag.CLIENT_SNDINOUTPUT_DUPLEX) == 0) {
+            initAudioDevices();
+            applyOutputSettings();
+        }
         if ((ttclient.getFlags() & ClientFlag.CLIENT_SNDINPUT_READY) == 0
                 && !ttclient.initSoundInputDevice(inputDeviceId())) {
             appendChat("[voice] Microphone could not start");
@@ -569,8 +575,18 @@ public class ServerActivity extends Activity implements
 
     private void stopVoice() {
         if (ttclient != null && voiceOn) {
-            ttclient.enableVoiceTransmission(false);
-            ttclient.closeSoundInputDevice();
+            try {
+                ttclient.enableVoiceTransmission(false);
+            } catch (Throwable ignored) {
+            }
+            // In duplex mode the microphone stays open for echo cancellation.
+            // Mute only stops the voice send.
+            if (!duplexMode) {
+                try {
+                    ttclient.closeSoundInputDevice();
+                } catch (Throwable ignored) {
+                }
+            }
         }
         voiceOn = false;
         updateMicButton();
@@ -654,12 +670,66 @@ public class ServerActivity extends Activity implements
         int volume = (int) Math.round(SoundLevel.SOUND_VOLUME_DEFAULT * (settings.outputVolume / 100.0));
         ttclient.setSoundOutputVolume(
                 Math.max(0, Math.min(SoundLevel.SOUND_VOLUME_MAX, volume)));
+        applySoundEffects();
+    }
+
+    private void applySoundEffects() {
+        if (ttclient == null) {
+            return;
+        }
         SoundDeviceEffects fx = new SoundDeviceEffects();
         fx.bEnableAGC = settings.agc;
         fx.bEnableDenoise = settings.denoise;
         fx.bEnableEchoCancellation = settings.echoCancellation;
         try {
             ttclient.setSoundDeviceEffects(fx);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Starts the sound output, and with echo cancellation on, the duplex voice device.
+     * The phone's echo canceller works in duplex mode with the voice communication device.
+     * This stops the speaker sound from going back into the microphone when the mic is on.
+     */
+    private void initAudioDevices() {
+        if (ttclient == null) {
+            return;
+        }
+        try {
+            if (settings.echoCancellation && !duplexMode
+                    && (ttclient.getFlags() & ClientFlag.CLIENT_SNDINOUTPUT_DUPLEX) == 0) {
+                applySoundEffects();
+                boolean ok = ttclient.initSoundDuplexDevices(
+                        SoundDeviceConstants.TT_SOUNDDEVICE_ID_OPENSLES_VOICECOM,
+                        SoundDeviceConstants.TT_SOUNDDEVICE_ID_OPENSLES_VOICECOM);
+                duplexMode = ok;
+            }
+            if (!duplexMode && (ttclient.getFlags() & ClientFlag.CLIENT_SNDOUTPUT_READY) == 0) {
+                ttclient.initSoundOutputDevice(outputDeviceId());
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void closeAudio() {
+        if (ttclient == null) {
+            return;
+        }
+        if (duplexMode) {
+            try {
+                ttclient.closeSoundDuplexDevices();
+            } catch (Throwable ignored) {
+            }
+            duplexMode = false;
+            return;
+        }
+        try {
+            ttclient.closeSoundInputDevice();
+        } catch (Throwable ignored) {
+        }
+        try {
+            ttclient.closeSoundOutputDevice();
         } catch (Throwable ignored) {
         }
     }
@@ -1071,9 +1141,9 @@ public class ServerActivity extends Activity implements
     @Override
     public void onConnectSuccess() {
         setStatus("Connected. Logging in...");
-        String nick = !TextUtils.isEmpty(nickname) ? nickname : settings.displayName;
+        String nick = settings.displayName != null ? settings.displayName.trim() : "";
         if (TextUtils.isEmpty(nick)) {
-            nick = "ColliderTalk";
+            nick = !TextUtils.isEmpty(nickname) ? nickname : "ColliderTalk";
         }
         int cmdid = ttclient.doLoginEx(nick, username, password, "ColliderTalk");
         if (cmdid < 0) {
@@ -1090,9 +1160,7 @@ public class ServerActivity extends Activity implements
     @Override
     public void onConnectionLost() {
         stopVoice();
-        if (ttclient != null) {
-            ttclient.closeSoundOutputDevice();
-        }
+        closeAudio();
         loggedIn = false;
         myChannelId = 0;
         users.clear();
@@ -1168,9 +1236,7 @@ public class ServerActivity extends Activity implements
         if (me) {
             myChannelId = user.nChannelID;
             setStatus("");
-            if ((ttclient.getFlags() & ClientFlag.CLIENT_SNDOUTPUT_READY) == 0) {
-                ttclient.initSoundOutputDevice(outputDeviceId());
-            }
+            initAudioDevices();
             applyOutputSettings();
             if (settings.deafen && !deafened) {
                 deafened = true;

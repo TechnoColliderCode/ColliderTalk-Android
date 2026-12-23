@@ -146,6 +146,7 @@ public final class MediaBotManager {
                 log.removeFirst();
             }
         }
+        MediaBotService.refresh(app);
         changed();
     }
 
@@ -182,6 +183,35 @@ public final class MediaBotManager {
         return running.containsKey(id);
     }
 
+    public synchronized boolean hasRunning() {
+        return !running.isEmpty();
+    }
+
+    public synchronized List<String> runningTitles() {
+        List<String> out = new ArrayList<>();
+        for (Running r : running.values()) {
+            out.add(r.profile.title());
+        }
+        return out;
+    }
+
+    /** Called when the phone switches network: the bots reconnect right away. */
+    public void networkChanged() {
+        List<Running> list;
+        synchronized (this) {
+            list = new ArrayList<>(running.values());
+        }
+        for (Running r : list) {
+            ParekoyBot b = r.bot;
+            if (b != null) {
+                try {
+                    b.networkChanged();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
     public synchronized String state(String id) {
         String s = lastState.get(id);
         if (!running.containsKey(id)) {
@@ -194,6 +224,7 @@ public final class MediaBotManager {
         synchronized (this) {
             lastState.put(id, s);
         }
+        MediaBotService.refresh(app);
         changed();
     }
 
@@ -218,6 +249,8 @@ public final class MediaBotManager {
         r.thread = new Thread(() -> runBot(r, p), "media-bot-" + p.title());
         r.thread.setPriority(Thread.NORM_PRIORITY);
         r.thread.start();
+        // Keep the bot alive when the user leaves the app.
+        MediaBotService.start(app);
         changed();
     }
 
@@ -268,26 +301,51 @@ public final class MediaBotManager {
                 @Override
                 public void nickname(String nickname) {
                     r.profile.nickname = nickname;
+                    ServerProfile saved = ServerStore.get(app, id);
+                    if (saved != null) {
+                        saved.nickname = nickname;
+                        ServerStore.put(app, saved);
+                    }
                 }
 
                 @Override
                 public void status(String status) {
                     r.profile.status = status;
+                    ServerProfile saved = ServerStore.get(app, id);
+                    if (saved != null) {
+                        saved.status = status;
+                        ServerStore.put(app, saved);
+                    }
                 }
 
                 @Override
                 public void motd(String motd) {
                     r.profile.motd = motd;
+                    ServerProfile saved = ServerStore.get(app, id);
+                    if (saved != null) {
+                        saved.motd = motd;
+                        ServerStore.put(app, saved);
+                    }
                 }
 
                 @Override
                 public void language(String language) {
                     r.profile.language = language;
+                    ServerProfile saved = ServerStore.get(app, id);
+                    if (saved != null) {
+                        saved.language = language;
+                        ServerStore.put(app, saved);
+                    }
                 }
 
                 @Override
                 public void channelReplies(boolean on) {
                     r.profile.channelReplies = on;
+                    ServerProfile saved = ServerStore.get(app, id);
+                    if (saved != null) {
+                        saved.channelReplies = on;
+                        ServerStore.put(app, saved);
+                    }
                 }
 
                 @Override
@@ -314,6 +372,12 @@ public final class MediaBotManager {
                 public void timeAnnounce(int minutes, int pack) {
                     r.profile.timeAnnounce = minutes;
                     r.profile.timePack = pack;
+                    ServerProfile saved = ServerStore.get(app, id);
+                    if (saved != null) {
+                        saved.timeAnnounce = minutes;
+                        saved.timePack = pack;
+                        ServerStore.put(app, saved);
+                    }
                 }
             });
             BotConfig cfg = r.profile.toConfig();
@@ -329,14 +393,21 @@ public final class MediaBotManager {
                 lastState.put(id, "Stopped: " + t.getMessage());
             }
         } finally {
+            boolean noneLeft;
             synchronized (this) {
                 running.remove(id);
                 String s = lastState.get(id);
                 if (s == null || !s.startsWith("Stopped")) {
                     lastState.put(id, "Stopped");
                 }
+                noneLeft = running.isEmpty();
             }
             addLog(name, "Bot stopped");
+            if (noneLeft) {
+                MediaBotService.stop(app);
+            } else {
+                MediaBotService.refresh(app);
+            }
             changed();
         }
     }

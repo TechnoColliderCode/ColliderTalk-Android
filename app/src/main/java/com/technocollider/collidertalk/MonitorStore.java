@@ -7,6 +7,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -208,6 +209,60 @@ public class MonitorStore {
     }
 
     // ---- Direct message history ----
+
+    /** One chat in the Direct Messages list: the last message of a contact. */
+    public static class Conversation {
+        public String monitorId;
+        public String username;
+        public String name;
+        public String lastMessage;
+        public boolean lastMe;
+        public long ts;
+    }
+
+    /** All saved chats, newest first. */
+    public List<Conversation> conversations() {
+        List<Conversation> out = new ArrayList<>();
+        try {
+            JSONObject all = new JSONObject(prefs.getString(KEY_DM, "{}"));
+            Iterator<String> it = all.keys();
+            while (it.hasNext()) {
+                String key = it.next();
+                JSONArray a = all.optJSONArray(key);
+                if (a == null || a.length() == 0) {
+                    continue;
+                }
+                int sep = key.indexOf("::");
+                if (sep < 0) {
+                    continue;
+                }
+                JSONObject last = a.optJSONObject(a.length() - 1);
+                if (last == null) {
+                    continue;
+                }
+                Conversation c = new Conversation();
+                c.monitorId = key.substring(0, sep);
+                c.username = key.substring(sep + 2);
+                c.lastMessage = last.optString("message", "");
+                c.lastMe = last.optBoolean("me", false);
+                c.ts = last.optLong("ts", 0);
+                for (int i = a.length() - 1; i >= 0; i--) {
+                    JSONObject o = a.optJSONObject(i);
+                    if (o != null && !o.optBoolean("me", false)) {
+                        String s = o.optString("sender", "");
+                        if (!s.isEmpty()) {
+                            c.name = s;
+                            break;
+                        }
+                    }
+                }
+                out.add(c);
+            }
+        } catch (Exception ignored) {
+        }
+        Collections.sort(out, (x, y) -> Long.compare(y.ts, x.ts));
+        return out;
+    }
 
     public static String contactKey(String monitorId, String username) {
         return monitorId + "::" + (username == null ? "" : username.trim().toLowerCase(java.util.Locale.ROOT));

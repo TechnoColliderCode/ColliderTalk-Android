@@ -29,4 +29,14 @@
     <color name="edit_button">#2a2a2a</color>
     <color name="delete_button">#c62828</color>
     <color name="card_text_dim">#9e9e9e</color>
+
+    <!-- Direct Messages (WhatsApp style) -->
+    <color name="wa_bg">#0b141a</color>
+    <color name="wa_top">#1f2c34</color>
+    <color name="wa_bubble_out">#005c4b</color>
+    <color name="wa_bubble_in">#202c33</color>
+    <color name="wa_input">#2a3942</color>
+    <color name="wa_green">#00a884</color>
+    <color name="wa_text">#e9edef</color>
+    <color name="wa_text_dim">#8696a0</color>
 </resources>

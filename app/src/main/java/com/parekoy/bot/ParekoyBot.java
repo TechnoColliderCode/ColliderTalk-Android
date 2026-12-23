@@ -54,7 +54,7 @@ public class ParekoyBot implements Runnable, Player.Sink, Player.Listener {
     public static final String VERSION = "1.9.29";
     /** 1.0: what other TeamTalk users see as this bot's client (Python: BOT_CLIENT_NAME =
      *  "Parekoy Music Bot V3.3", sent in doLogin). TeamTalk's own Version field is the SDK's. */
-    public static final String CLIENT_NAME = "Parekoy Version " + VERSION;
+    public static final String CLIENT_NAME = "ColliderTalk Media Bot";
 
     /**
      * yt-dlp was updated while bots run: restart the shared yt-dlp worker so every bot uses
@@ -7507,7 +7507,7 @@ public class ParekoyBot implements Runnable, Player.Sink, Player.Listener {
             for (User u : users) {
                 if (u == null || u.nUserID == tt.getMyUserID()) continue;
                 String cn = u.szClientName == null ? "" : u.szClientName.trim();
-                if (cn.equals("Parekoy Android") || cn.startsWith("Parekoy Version ") || cn.startsWith("Parekoy Music Bot")) continue; // Python _is_same_kind_bot
+                if (cn.equals("Parekoy Android") || cn.startsWith("Parekoy Version ") || cn.startsWith("Parekoy Music Bot") || cn.startsWith("ColliderTalk Media Bot")) continue; // Python _is_same_kind_bot
                 out.add(u.nUserID);
             }
         } catch (Throwable e) {

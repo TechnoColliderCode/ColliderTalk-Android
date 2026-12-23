@@ -1138,6 +1138,7 @@ public class SettingsUi {
             addHint(body, "No monitors yet. Tap Add Monitor to add one.");
         }
         final Map<String, TextView> stateViews = new HashMap<>();
+        final Map<String, TextView> toggleViews = new HashMap<>();
         for (final MonitorStore.Monitor m : list) {
             LinearLayout card = new LinearLayout(activity);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -1166,9 +1167,23 @@ public class SettingsUi {
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             blp.topMargin = dp(8);
+            TextView toggle = smallBtn(mm.isRunning(m.id) ? "Stop" : "Start",
+                    R.drawable.bg_btn_accent, 0xFF000000, () -> {
+                        if (mm.isRunning(m.id)) {
+                            mm.stop(m.id);
+                        } else {
+                            mm.start(m.id);
+                        }
+                        showMonitorList();
+                    });
+            btns.addView(toggle);
+            toggleViews.put(m.id, toggle);
             TextView edit = smallBtn("Edit", R.drawable.bg_btn_tertiary, TEXT,
                     () -> showMonitorEdit(ms.get(m.id), false));
-            btns.addView(edit);
+            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            elp.leftMargin = dp(8);
+            btns.addView(edit, elp);
             TextView del = smallBtn("Delete", R.drawable.bg_btn_red, 0xFFFFFFFF, () ->
                     new AlertDialog.Builder(activity)
                             .setTitle("Delete monitor")
@@ -1198,6 +1213,9 @@ public class SettingsUi {
             public void run() {
                 for (Map.Entry<String, TextView> e : stateViews.entrySet()) {
                     e.getValue().setText(mm.state(e.getKey()));
+                }
+                for (Map.Entry<String, TextView> e : toggleViews.entrySet()) {
+                    e.getValue().setText(mm.isRunning(e.getKey()) ? "Stop" : "Start");
                 }
                 ui.postDelayed(this, 1000);
             }
@@ -1331,7 +1349,7 @@ public class SettingsUi {
                     }
                     showMonitorDetail(id);
                 });
-        addHint(body, "Start Monitoring connects this monitor in the background. Stop Monitoring also turns Auto-Login off.");
+        addHint(body, "Start Monitoring connects this monitor in the background. Stop Monitoring also turns Auto-Login off. You can also tap Start on a monitor in the list.");
 
         TextView evTitle = new TextView(activity);
         evTitle.setText("Notify me when:");
@@ -1487,7 +1505,7 @@ public class SettingsUi {
         }
         addButton(body, "+ Add Media Bot", R.drawable.bg_btn_accent, 0xFF000000,
                 this::addMediaBotPickSource);
-        addHint(body, "The first start unpacks yt-dlp and ffmpeg in the background. Songs wait for them. A bot runs while ColliderTalk is open.");
+        addHint(body, "The bot logs in as \"ColliderTalk Media Bot\". The first start unpacks yt-dlp and ffmpeg in the background. Songs wait for them. A media bot keeps playing when you leave the app. A notification shows that the bot is on.");
         tick = new Runnable() {
             @Override
             public void run() {

@@ -1,9 +1,13 @@
 package com.technocollider.collidertalk;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -14,12 +18,22 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Main screen: ColliderTalk title bar, Saved Servers list, Direct Messages (TTCom users
@@ -40,7 +54,8 @@ public class MainActivity extends Activity {
     private LinearLayout dmUserList;
     private TextView dmChatTitle;
     private TextView dmChatSub;
-    private TextView dmChatLog;
+    private TextView dmChatAvatar;
+    private LinearLayout dmChatMessages;
     private EditText dmChatInput;
     private ScrollView dmChatScroll;
     private TextView dmBanner;
@@ -102,6 +117,12 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
         applySystemBarInsets(findViewById(R.id.mainRoot));
 
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 9001);
+        }
+
         store = new ServerStore(this);
         settings = new SettingsStore(this);
         DefaultSettings.installIfNeeded(this, store, settings);
@@ -116,7 +137,8 @@ public class MainActivity extends Activity {
         dmUserList = findViewById(R.id.dmUserList);
         dmChatTitle = findViewById(R.id.dmChatTitle);
         dmChatSub = findViewById(R.id.dmChatSub);
-        dmChatLog = findViewById(R.id.dmChatLog);
+        dmChatAvatar = findViewById(R.id.dmChatAvatar);
+        dmChatMessages = findViewById(R.id.dmChatMessages);
         dmChatInput = findViewById(R.id.dmChatInput);
         dmChatScroll = findViewById(R.id.dmChatScroll);
         dmBanner = findViewById(R.id.dmBanner);
@@ -284,8 +306,9 @@ public class MainActivity extends Activity {
             return;
         }
         dmUserList.removeAllViews();
-        List<MonitorManager.OnlineUser> users = monitors.users();
-        if (users.isEmpty()) {
+        List<MonitorManager.OnlineUser> online = monitors.users();
+        List<MonitorStore.Conversation> convs = monitorStore.conversations();
+        if (online.isEmpty() && convs.isEmpty()) {
             boolean anyRunning = false;
             for (MonitorStore.Monitor m : monitorStore.load()) {
                 if (monitors.isRunning(m.id)) {
@@ -299,46 +322,131 @@ public class MainActivity extends Activity {
             addHintView(dmUserList, message);
             return;
         }
-        for (MonitorManager.OnlineUser u : users) {
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackgroundResource(R.drawable.bg_card);
-            card.setPadding(dp(14), dp(12), dp(14), dp(12));
-            card.setClickable(true);
-
-            TextView name = new TextView(this);
-            name.setText(u.displayName);
-            name.setTextColor(0xFFE0E0E0);
-            name.setTextSize(15);
-            name.setTypeface(null, Typeface.BOLD);
-            card.addView(name);
-
-            TextView sub = new TextView(this);
-            String line = "@" + u.username + "  \u2022  " + u.monitorName;
-            if (!TextUtils.isEmpty(u.channel)) {
-                line += "  \u2022  #" + u.channel;
-            }
-            sub.setText(line);
-            sub.setTextColor(0xFF888888);
-            sub.setTextSize(12);
-            card.addView(sub);
-
-            card.setOnClickListener(v -> openDmChat(u.monitorId, u.monitorName, u.username,
-                    u.displayName));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = dp(8);
-            dmUserList.addView(card, lp);
+        Map<String, MonitorManager.OnlineUser> onlineByKey = new HashMap<>();
+        for (MonitorManager.OnlineUser u : online) {
+            onlineByKey.put(MonitorStore.contactKey(u.monitorId, u.username), u);
         }
+        Set<String> shown = new HashSet<>();
+        for (MonitorStore.Conversation c : convs) {
+            String key = MonitorStore.contactKey(c.monitorId, c.username);
+            shown.add(key);
+            MonitorManager.OnlineUser u = onlineByKey.get(key);
+            MonitorStore.Monitor mon = monitorStore.get(c.monitorId);
+            String monName = mon != null ? mon.title() : "";
+            String name = u != null && !TextUtils.isEmpty(u.displayName)
+                    ? u.displayName
+                    : (!TextUtils.isEmpty(c.name) ? c.name : c.username);
+            String preview = (c.lastMe ? "You: " : "")
+                    + (c.lastMessage == null ? "" : c.lastMessage);
+            addChatRow(c.monitorId, monName, c.username, name, preview,
+                    formatChatTime(c.ts), u != null);
+        }
+        for (MonitorManager.OnlineUser u : online) {
+            String key = MonitorStore.contactKey(u.monitorId, u.username);
+            if (shown.contains(key)) {
+                continue;
+            }
+            String preview = "Tap to chat  \u2022  " + u.monitorName;
+            if (!TextUtils.isEmpty(u.channel)) {
+                preview += "  \u2022  #" + u.channel;
+            }
+            addChatRow(u.monitorId, u.monitorName, u.username, u.displayName, preview, "", true);
+        }
+    }
+
+    /** One WhatsApp-style chat row: round avatar, name, last message, and time. */
+    private void addChatRow(final String monitorId, final String monitorName,
+                            final String username, final String displayName,
+                            String preview, String time, boolean online) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackgroundResource(R.drawable.bg_list_item);
+        row.setClickable(true);
+        row.setPadding(dp(14), dp(10), dp(14), dp(10));
+
+        TextView avatar = new TextView(this);
+        avatar.setText(initialOf(displayName));
+        avatar.setTextColor(0xFFFFFFFF);
+        avatar.setTextSize(19);
+        avatar.setTypeface(null, Typeface.BOLD);
+        avatar.setGravity(Gravity.CENTER);
+        avatar.setBackground(avatarCircle(displayName));
+        row.addView(avatar, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = dp(12);
+        row.addView(col, clp);
+
+        TextView name = new TextView(this);
+        name.setText(TextUtils.isEmpty(displayName) ? username : displayName);
+        name.setTextColor(0xFFE9EDEF);
+        name.setTextSize(16);
+        name.setTypeface(null, Typeface.BOLD);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(name);
+
+        TextView sub = new TextView(this);
+        sub.setText(preview);
+        sub.setTextColor(online ? 0xFF00A884 : 0xFF8696A0);
+        sub.setTextSize(13);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        sub.setPadding(0, dp(2), 0, 0);
+        col.addView(sub);
+
+        if (!TextUtils.isEmpty(time)) {
+            TextView timeTv = new TextView(this);
+            timeTv.setText(time);
+            timeTv.setTextColor(online ? 0xFF00A884 : 0xFF8696A0);
+            timeTv.setTextSize(11);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.leftMargin = dp(8);
+            row.addView(timeTv, tlp);
+        }
+
+        row.setOnClickListener(v -> openDmChat(monitorId, monitorName, username, displayName));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dmUserList.addView(row, lp);
+    }
+
+    private final int[] avatarColors = {
+            0xFF00A884, 0xFF3B82F6, 0xFF8B5CF6, 0xFFEC4899,
+            0xFFF59E0B, 0xFFEF4444, 0xFF14B8A6, 0xFF6366F1,
+    };
+
+    private GradientDrawable avatarCircle(String name) {
+        int h = name == null ? 0 : Math.abs(name.hashCode());
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(avatarColors[h % avatarColors.length]);
+        return g;
+    }
+
+    private static String initialOf(String name) {
+        if (name == null) {
+            return "#";
+        }
+        String t = name.trim();
+        if (t.isEmpty()) {
+            return "#";
+        }
+        return t.substring(0, 1).toUpperCase(Locale.getDefault());
     }
 
     private void addHintView(LinearLayout parent, String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextColor(0xFF9E9E9E);
+        tv.setTextColor(0xFF8696A0);
         tv.setTextSize(14);
         tv.setLineSpacing(dp(4), 1f);
-        tv.setPadding(dp(4), dp(16), dp(4), dp(16));
+        tv.setPadding(dp(8), dp(24), dp(8), dp(16));
         parent.addView(tv);
     }
 
@@ -359,26 +467,145 @@ public class MainActivity extends Activity {
     }
 
     private void refreshDmChat() {
-        if (dmChatLog == null || activeUsername == null) {
+        if (dmChatMessages == null || activeUsername == null) {
             return;
         }
         dmChatTitle.setText(activeDisplayName);
         boolean online = monitors.findUser(activeMonitorId, activeUsername) != null;
-        dmChatSub.setText("@" + activeUsername + "  \u2022  " + activeMonitorName
-                + (online ? "  \u2022  online" : "  \u2022  offline"));
-        StringBuilder sb = new StringBuilder();
+        dmChatSub.setText(online
+                ? "online  \u2022  " + activeMonitorName
+                : "@" + activeUsername + "  \u2022  " + activeMonitorName);
+        dmChatAvatar.setText(initialOf(activeDisplayName));
+        dmChatAvatar.setBackground(avatarCircle(activeDisplayName));
+
+        dmChatMessages.removeAllViews();
         List<MonitorStore.DmMessage> messages =
                 monitorStore.loadConversation(activeMonitorId, activeUsername);
         if (messages.isEmpty()) {
-            sb.append("No messages yet. Say hello!");
+            TextView tv = new TextView(this);
+            tv.setText("No messages yet.\nSay hello!");
+            tv.setTextColor(0xFF8696A0);
+            tv.setTextSize(14);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(dp(24), dp(48), dp(24), dp(24));
+            dmChatMessages.addView(tv);
         } else {
+            long lastDay = 0;
             for (MonitorStore.DmMessage d : messages) {
-                sb.append(d.me ? "You: " : (d.sender == null ? "" : d.sender) + ": ");
-                sb.append(d.message == null ? "" : d.message).append('\n');
+                if (lastDay == 0 || !sameDay(lastDay, d.ts)) {
+                    addDateChip(dayLabel(d.ts));
+                    lastDay = d.ts;
+                }
+                addBubble(d);
             }
         }
-        dmChatLog.setText(sb.toString());
         dmChatScroll.post(() -> dmChatScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void addDateChip(String label) {
+        if (TextUtils.isEmpty(label)) {
+            return;
+        }
+        FrameLayout row = new FrameLayout(this);
+        TextView chip = new TextView(this);
+        chip.setText(label);
+        chip.setTextColor(0xFF8696A0);
+        chip.setTextSize(11);
+        chip.setBackgroundResource(R.drawable.bg_wa_chip);
+        chip.setPadding(dp(10), dp(4), dp(10), dp(4));
+        row.addView(chip, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        lp.bottomMargin = dp(4);
+        dmChatMessages.addView(row, lp);
+    }
+
+    private void addBubble(MonitorStore.DmMessage d) {
+        int maxW = (int) (getResources().getDisplayMetrics().widthPixels * 0.78f);
+        FrameLayout row = new FrameLayout(this);
+        LinearLayout bubble = new LinearLayout(this);
+        bubble.setOrientation(LinearLayout.VERTICAL);
+        bubble.setBackgroundResource(d.me ? R.drawable.bg_wa_bubble_out : R.drawable.bg_wa_bubble_in);
+        bubble.setPadding(dp(10), dp(6), dp(10), dp(4));
+
+        TextView msg = new TextView(this);
+        msg.setText(d.message == null ? "" : d.message);
+        msg.setTextColor(0xFFE9EDEF);
+        msg.setTextSize(14);
+        msg.setMaxWidth(maxW);
+        bubble.addView(msg);
+
+        TextView time = new TextView(this);
+        time.setText(formatClock(d.ts));
+        time.setTextColor(0xFF8696A0);
+        time.setTextSize(10);
+        time.setGravity(Gravity.END);
+        time.setPadding(0, dp(2), 0, 0);
+        bubble.addView(time);
+
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                d.me ? Gravity.END : Gravity.START);
+        row.addView(bubble, blp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(2);
+        lp.bottomMargin = dp(2);
+        dmChatMessages.addView(row, lp);
+    }
+
+    private static boolean sameDay(long a, long b) {
+        Calendar ca = Calendar.getInstance();
+        ca.setTimeInMillis(a);
+        Calendar cb = Calendar.getInstance();
+        cb.setTimeInMillis(b);
+        return ca.get(Calendar.YEAR) == cb.get(Calendar.YEAR)
+                && ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR);
+    }
+
+    private String dayLabel(long ts) {
+        if (ts <= 0) {
+            return "";
+        }
+        long now = System.currentTimeMillis();
+        if (sameDay(ts, now)) {
+            return "Today";
+        }
+        if (sameDay(ts, now - 24L * 60 * 60 * 1000)) {
+            return "Yesterday";
+        }
+        return new SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(new Date(ts));
+    }
+
+    private String formatChatTime(long ts) {
+        if (ts <= 0) {
+            return "";
+        }
+        long now = System.currentTimeMillis();
+        if (sameDay(ts, now)) {
+            return formatClock(ts);
+        }
+        if (sameDay(ts, now - 24L * 60 * 60 * 1000)) {
+            return "Yesterday";
+        }
+        Calendar then = Calendar.getInstance();
+        then.setTimeInMillis(ts);
+        Calendar today = Calendar.getInstance();
+        today.setTimeInMillis(now);
+        if (then.get(Calendar.YEAR) == today.get(Calendar.YEAR)) {
+            return new SimpleDateFormat("MMM d", Locale.getDefault()).format(new Date(ts));
+        }
+        return new SimpleDateFormat("M/d/yy", Locale.getDefault()).format(new Date(ts));
+    }
+
+    private static String formatClock(long ts) {
+        if (ts <= 0) {
+            return "";
+        }
+        return new SimpleDateFormat("h:mm a", Locale.getDefault()).format(new Date(ts));
     }
 
     private void sendDm() {
@@ -391,22 +618,18 @@ public class MainActivity extends Activity {
         }
         MonitorManager.OnlineUser u = monitors.findUser(activeMonitorId, activeUsername);
         if (u == null) {
-            appendDmLocal("[Monitor is not connected. Message not sent.]");
+            Toast.makeText(this, "The monitor is not connected. Message not sent.",
+                    Toast.LENGTH_SHORT).show();
             return;
         }
         boolean ok = monitors.sendDm(activeMonitorId, u.userId, activeUsername, text);
         if (!ok) {
-            appendDmLocal("[Could not send message. The monitor is not connected.]");
+            Toast.makeText(this, "Could not send the message. The monitor is not connected.",
+                    Toast.LENGTH_SHORT).show();
             return;
         }
         dmChatInput.setText("");
         refreshDmChat();
-    }
-
-    private void appendDmLocal(String line) {
-        String current = dmChatLog.getText().toString();
-        dmChatLog.setText(current + (current.isEmpty() ? "" : "\n") + line);
-        dmChatScroll.post(() -> dmChatScroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private void showDmBanner(String monitorId, String monitorName, String username,
