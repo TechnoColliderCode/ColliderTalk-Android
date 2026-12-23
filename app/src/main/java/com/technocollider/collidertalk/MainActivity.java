@@ -195,4 +195,8 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Cancel", null)
                 .show();
     }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
 }
