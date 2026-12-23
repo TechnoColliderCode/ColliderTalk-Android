@@ -5,8 +5,12 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
+import android.util.Base64;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -23,6 +27,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -73,7 +81,10 @@ public class ServerActivity extends Activity implements
 
     private static final int REQ_RECORD_AUDIO = 1002;
     private static final int STATUSMODE_AWAY = 0x01;
-    private static final int STATUSMODE_QUESTION = 0x02;
+    private static final int STATUSMODE_BUSY = 0x02;
+    private static final int STATUSMODE_QUESTION = 0x04;
+    private static final String PFP_PREFIX = "CTPFP|";
+    private static final int PFP_CHUNK = 380;
 
     private String host = "";
     private String username = "";
@@ -92,6 +103,10 @@ public class ServerActivity extends Activity implements
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<Integer, User> users = new HashMap<>();
     private final Map<Integer, Channel> channels = new HashMap<>();
+    private final Map<String, Map<Integer, String>> pfpParts = new HashMap<>();
+    private long lastPfpSent = 0;
+    private TextToSpeech ttsEngine;
+    private boolean ttsReady = false;
 
     private boolean loggedIn = false;
     private boolean voiceOn = false;
@@ -173,6 +188,20 @@ public class ServerActivity extends Activity implements
         udpPort = intent.getIntExtra("udpPort", 10333);
         encrypted = intent.getBooleanExtra("encrypted", false);
         settings = new SettingsStore(this);
+        if (settings.tts) {
+            try {
+                ttsEngine = new TextToSpeech(this, status -> {
+                    if (status == TextToSpeech.SUCCESS) {
+                        try {
+                            ttsEngine.setLanguage(Locale.US);
+                        } catch (Throwable ignored) {
+                        }
+                        ttsReady = true;
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+        }
 
         TextView serverTitle = findViewById(R.id.serverTitle);
         TextView serverSub = findViewById(R.id.serverSub);
@@ -264,6 +293,14 @@ public class ServerActivity extends Activity implements
             }
             ttclient = null;
         }
+        if (ttsEngine != null) {
+            try {
+                ttsEngine.stop();
+                ttsEngine.shutdown();
+            } catch (Throwable ignored) {
+            }
+            ttsEngine = null;
+        }
         if (eventHandler != null) {
             eventHandler.unregisterListener(this);
         }
@@ -327,6 +364,7 @@ public class ServerActivity extends Activity implements
             appendChat("[chat] Send failed");
         } else {
             chatInput.setText("");
+            playSound("message_self", "message_self");
         }
     }
 
@@ -359,8 +397,7 @@ public class ServerActivity extends Activity implements
             updateDeafenButton();
         }
         if ((ttclient.getFlags() & ClientFlag.CLIENT_SNDINPUT_READY) == 0
-                && !ttclient.initSoundInputDevice(
-                        SoundDeviceConstants.TT_SOUNDDEVICE_ID_OPENSLES_DEFAULT)) {
+                && !ttclient.initSoundInputDevice(inputDeviceId())) {
             appendChat("[voice] Microphone could not start");
             return;
         }
@@ -394,8 +431,10 @@ public class ServerActivity extends Activity implements
         if (deafened) {
             stopVoice();
             ttclient.setSoundOutputMute(true);
+            playSound("mute_all", "mute_all");
         } else {
             ttclient.setSoundOutputMute(false);
+            playSound("unmute_all", "mute_all");
         }
         updateDeafenButton();
         rebuildVoiceGrid();
@@ -424,6 +463,33 @@ public class ServerActivity extends Activity implements
     }
 
     // ---- Voice settings from SettingsStore ----
+
+    private int inputDeviceId() {
+        return settings.inputDevice > 0
+                ? settings.inputDevice
+                : SoundDeviceConstants.TT_SOUNDDEVICE_ID_OPENSLES_DEFAULT;
+    }
+
+    private int outputDeviceId() {
+        return settings.outputDevice > 0
+                ? settings.outputDevice
+                : SoundDeviceConstants.TT_SOUNDDEVICE_ID_OPENSLES_DEFAULT;
+    }
+
+    private void playSound(String soundKey, String eventKey) {
+        if (settings.soundEvent(eventKey)) {
+            Sounds.play(this, settings.soundScheme, soundKey);
+        }
+    }
+
+    private void speakEvent(String text) {
+        if (settings.tts && ttsReady && ttsEngine != null && !TextUtils.isEmpty(text)) {
+            try {
+                ttsEngine.speak(text, TextToSpeech.QUEUE_ADD, null, "ct");
+            } catch (Throwable ignored) {
+            }
+        }
+    }
 
     private void applyOutputSettings() {
         if (ttclient == null) {
@@ -630,6 +696,17 @@ public class ServerActivity extends Activity implements
             boolean isMe = u.nUserID == myId;
             boolean talking = isMe && voiceOn;
             boolean mutedBySettings = !isMe && settings.isVoiceMuted(host, tcpPort, u.szUsername);
+            Bitmap avatarBmp = null;
+            if (isMe) {
+                if (Avatars.hasProfile(this)) {
+                    avatarBmp = Avatars.decodeFile(Avatars.profileFile(this).getAbsolutePath());
+                }
+            } else {
+                File av = Avatars.avatarFile(this, u.szUsername);
+                if (av.isFile()) {
+                    avatarBmp = Avatars.decodeFile(av.getAbsolutePath());
+                }
+            }
             boolean userMuted = ((u.uUserState & UserState.USERSTATE_MUTE_VOICE) != 0
                     || mutedBySettings) && !isMe;
             boolean mutedUi = userMuted || (isMe && deafened);
@@ -659,6 +736,11 @@ public class ServerActivity extends Activity implements
                 status.setTextColor(0xFF888888);
             }
 
+            if (avatarBmp != null) {
+                avatar.setText("");
+                avatar.setBackground(Avatars.circle(avatarBmp, dp(64)));
+            }
+
             if (!TextUtils.isEmpty(u.szStatusMsg)) {
                 message.setVisibility(View.VISIBLE);
                 message.setText(u.szStatusMsg);
@@ -670,6 +752,8 @@ public class ServerActivity extends Activity implements
             String modeText = "";
             if ((modeBits & STATUSMODE_AWAY) != 0) {
                 modeText = "Away";
+            } else if ((modeBits & STATUSMODE_BUSY) != 0) {
+                modeText = "Busy";
             } else if ((modeBits & STATUSMODE_QUESTION) != 0) {
                 modeText = "Question";
             }
@@ -716,6 +800,116 @@ public class ServerActivity extends Activity implements
         ttclient.doJoinChannelByID(channelId, "");
     }
 
+    // ---- Profile picture sharing (ColliderTalk protocol: "CTPFP|" custom messages) ----
+
+    private boolean isColliderTalkClient(User u) {
+        String n = u.szClientName == null ? "" : u.szClientName.trim().toLowerCase(Locale.ROOT);
+        return n.startsWith("collidertalk") && !n.contains("monitor");
+    }
+
+    private static String md5Hex(byte[] data) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("MD5");
+            byte[] d = md.digest(data);
+            StringBuilder sb = new StringBuilder();
+            for (byte b : d) {
+                sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "00000000";
+        }
+    }
+
+    private void sendProfilePicture(boolean force) {
+        if (ttclient == null || !loggedIn || !settings.shareProfilePicture) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (!force && now - lastPfpSent < 5000) {
+            return;
+        }
+        lastPfpSent = now;
+        try {
+            File f = Avatars.profileFile(this);
+            if (!f.isFile()) {
+                return;
+            }
+            Bitmap src = Avatars.decodeFile(f.getAbsolutePath());
+            if (src == null) {
+                return;
+            }
+            Bitmap scaled = Bitmap.createScaledBitmap(src, 192, 192, true);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            scaled.compress(Bitmap.CompressFormat.JPEG, 88, bos);
+            byte[] data = bos.toByteArray();
+            String b64 = Base64.encodeToString(data, Base64.NO_WRAP);
+            String digest = md5Hex(data).substring(0, 8);
+            int total = Math.max(1, (b64.length() + PFP_CHUNK - 1) / PFP_CHUNK);
+            int myId = ttclient.getMyUserID();
+            for (User u : users.values()) {
+                if (u.nUserID == myId || !isColliderTalkClient(u)) {
+                    continue;
+                }
+                for (int i = 0; i < total; i++) {
+                    String chunk = b64.substring(i * PFP_CHUNK,
+                            Math.min(b64.length(), (i + 1) * PFP_CHUNK));
+                    TextMessage m = new TextMessage();
+                    m.nMsgType = TextMsgType.MSGTYPE_CUSTOM;
+                    m.nToUserID = u.nUserID;
+                    m.szMessage = PFP_PREFIX + digest + "|" + (i + 1) + "/" + total + "|" + chunk;
+                    ttclient.doTextMessage(m);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void handleProfileChunk(TextMessage msg, String raw) {
+        try {
+            String rest = raw.substring(PFP_PREFIX.length());
+            String[] p = rest.split("\\|", 3);
+            if (p.length < 3) {
+                return;
+            }
+            String[] seq = p[1].split("/");
+            if (seq.length < 2) {
+                return;
+            }
+            int idx = Integer.parseInt(seq[0]);
+            int total = Integer.parseInt(seq[1]);
+            if (total < 1 || total > 200 || idx < 1 || idx > total) {
+                return;
+            }
+            String key = msg.nFromUserID + "|" + p[0];
+            Map<Integer, String> parts = pfpParts.get(key);
+            if (parts == null) {
+                parts = new HashMap<>();
+                pfpParts.put(key, parts);
+            }
+            parts.put(idx, p[2]);
+            if (parts.size() < total) {
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int i = 1; i <= total; i++) {
+                String part = parts.get(i);
+                if (part == null) {
+                    return;
+                }
+                sb.append(part);
+            }
+            pfpParts.remove(key);
+            byte[] data = Base64.decode(sb.toString(), Base64.DEFAULT);
+            User u = users.get(msg.nFromUserID);
+            String username = u != null ? u.szUsername : msg.szFromUsername;
+            if (!TextUtils.isEmpty(username) && Avatars.saveAvatar(this, username, data)) {
+                rebuildVoiceGrid();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     // ---- TeamTalk event callbacks (called on the main thread by pollEvents) ----
 
     @Override
@@ -749,6 +943,7 @@ public class ServerActivity extends Activity implements
         channels.clear();
         rebuildAll();
         appendChat("[error] Connection lost");
+        playSound("connection_lost", "connection_lost");
         if (settings.reconnect && !isFinishing() && !reconnecting) {
             reconnecting = true;
             setStatus("Connection lost. Reconnecting...");
@@ -760,6 +955,14 @@ public class ServerActivity extends Activity implements
     public void onCmdMyselfLoggedIn(int myUserId, UserAccount account) {
         loggedIn = true;
         appendChat("[status] Logged in");
+        playSound("login", "login");
+        speakEvent("Connected to server");
+        try {
+            ttclient.doChangeStatus(settings.statusMode,
+                    settings.statusMessage == null ? "" : settings.statusMessage);
+        } catch (Throwable ignored) {
+        }
+        sendProfilePicture(false);
         if (settings.autoJoinChannel) {
             joinConfiguredChannel();
         } else {
@@ -771,12 +974,16 @@ public class ServerActivity extends Activity implements
     public void onCmdMyselfLoggedOut() {
         loggedIn = false;
         setStatus("Logged out");
+        playSound("logout", "logout");
     }
 
     @Override
     public void onCmdUserLoggedIn(User user) {
         users.put(user.nUserID, user);
         applyUserMutes();
+        if (loggedIn && user.nUserID != ttclient.getMyUserID()) {
+            sendProfilePicture(false);
+        }
         rebuildAll();
     }
 
@@ -800,8 +1007,7 @@ public class ServerActivity extends Activity implements
             myChannelId = user.nChannelID;
             setStatus("");
             if ((ttclient.getFlags() & ClientFlag.CLIENT_SNDOUTPUT_READY) == 0) {
-                ttclient.initSoundOutputDevice(
-                        SoundDeviceConstants.TT_SOUNDDEVICE_ID_OPENSLES_DEFAULT);
+                ttclient.initSoundOutputDevice(outputDeviceId());
             }
             applyOutputSettings();
             if (settings.deafen && !deafened) {
@@ -822,6 +1028,11 @@ public class ServerActivity extends Activity implements
             appendChat("[status] Joined channel " + chName);
         } else if (myChannelId != 0 && user.nChannelID == myChannelId) {
             appendChat("[status] " + displayName(user) + " joined the channel");
+            playSound("join_channel", "user_joined");
+            speakEvent(displayName(user) + " joined the channel");
+            if (isColliderTalkClient(user)) {
+                sendProfilePicture(true);
+            }
         }
         applyUserMutes();
         rebuildAll();
@@ -834,6 +1045,8 @@ public class ServerActivity extends Activity implements
             myChannelId = 0;
         } else if (channelId == myChannelId) {
             appendChat("[status] " + displayName(user) + " left the channel");
+            playSound("leave_channel", "user_left");
+            speakEvent(displayName(user) + " left the channel");
         }
         rebuildAll();
     }
@@ -841,6 +1054,10 @@ public class ServerActivity extends Activity implements
     @Override
     public void onCmdUserTextMessage(TextMessage msg) {
         if (msg == null || msg.szMessage == null) {
+            return;
+        }
+        if (msg.szMessage.startsWith(PFP_PREFIX)) {
+            handleProfileChunk(msg, msg.szMessage);
             return;
         }
         String name;
@@ -853,8 +1070,13 @@ public class ServerActivity extends Activity implements
         }
         if (msg.nMsgType == TextMsgType.MSGTYPE_USER) {
             appendChat("[private] " + name + ": " + msg.szMessage);
+            playSound("private_message", "private_message");
+            speakEvent("Private message from " + name);
         } else {
             appendChat(name + ": " + msg.szMessage);
+            if (msg.nFromUserID != ttclient.getMyUserID()) {
+                playSound("channel_message", "channel_message");
+            }
         }
     }
 

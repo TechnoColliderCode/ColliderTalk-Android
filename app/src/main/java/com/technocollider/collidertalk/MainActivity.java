@@ -2,23 +2,18 @@ package com.technocollider.collidertalk;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Bundle;
-import android.text.Editable;
 import android.text.TextUtils;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
-import android.widget.Switch;
 import android.widget.TextView;
 
 import java.util.List;
-import java.util.function.IntConsumer;
 
 /**
  * Main screen: Saved Servers list with GalCoy-style cards,
@@ -28,6 +23,7 @@ public class MainActivity extends Activity {
 
     private ServerStore store;
     private SettingsStore settings;
+    private SettingsUi settingsUi;
     private LinearLayout settingsContent;
     private LinearLayout serverCards;
     private View serversPage;
@@ -58,6 +54,7 @@ public class MainActivity extends Activity {
         settings = new SettingsStore(this);
         DefaultSettings.installIfNeeded(this, store, settings);
         settingsContent = findViewById(R.id.settingsContent);
+        settingsUi = new SettingsUi(this, settingsContent, settings);
         serverCards = findViewById(R.id.serverCards);
         serversPage = findViewById(R.id.serversPage);
         dmPage = findViewById(R.id.dmPage);
@@ -107,7 +104,25 @@ public class MainActivity extends Activity {
         if (index == 1) {
             refreshServers();
         } else if (index == 2) {
-            buildSettingsUi();
+            settingsUi.showRoot();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (settingsPage != null && settingsPage.getVisibility() == View.VISIBLE
+                && settingsUi != null && !settingsUi.isAtRoot()) {
+            settingsUi.showRoot();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (settingsUi != null) {
+            settingsUi.onActivityResult(requestCode, resultCode, data);
         }
     }
 
@@ -179,156 +194,5 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
-    }
-
-    // ---- Settings page ----
-
-    private interface BoolSetter {
-        void set(boolean value);
-    }
-
-    private void buildSettingsUi() {
-        if (settingsContent == null) {
-            return;
-        }
-        settingsContent.removeAllViews();
-
-        addHint("Display name (used as your nickname on servers)");
-        final EditText nameInput = new EditText(this);
-        nameInput.setText(settings.displayName);
-        nameInput.setHint("Display name");
-        nameInput.setSingleLine(true);
-        nameInput.setTextColor(0xFFE0E0E0);
-        nameInput.setHintTextColor(0xFF888888);
-        nameInput.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                settings.displayName = s.toString().trim();
-                settings.save();
-            }
-        });
-        settingsContent.addView(nameInput);
-
-        addSection("Connection");
-        addSwitch("Auto-join a channel after login", settings.autoJoinChannel, v -> {
-            settings.autoJoinChannel = v;
-            settings.save();
-        });
-        addSwitch("Reconnect when connection is lost", settings.reconnect, v -> {
-            settings.reconnect = v;
-            settings.save();
-        });
-
-        addSection("Audio");
-        addSwitch("Microphone on when joining a channel", settings.micEnabled, v -> {
-            settings.micEnabled = v;
-            settings.save();
-        });
-        addSwitch("Start deafened", settings.deafen, v -> {
-            settings.deafen = v;
-            settings.save();
-        });
-        addSeek("Output volume", 100, settings.outputVolume, "%", p -> {
-            settings.outputVolume = p;
-            settings.save();
-        });
-        addSeek("Input gain", 200, Math.round(settings.inputGain * 100), "%", p -> {
-            settings.inputGain = p / 100f;
-            settings.save();
-        });
-        addSwitch("Voice activation (instead of push to talk)", settings.voiceActivation, v -> {
-            settings.voiceActivation = v;
-            settings.save();
-        });
-        addSeek("Voice activation level", 100, Math.round(settings.voiceActivationLevel * 100),
-                "%", p -> {
-                    settings.voiceActivationLevel = p / 100f;
-                    settings.save();
-                });
-        addSwitch("Echo cancellation", settings.echoCancellation, v -> {
-            settings.echoCancellation = v;
-            settings.save();
-        });
-        addSwitch("Automatic gain control (AGC)", settings.agc, v -> {
-            settings.agc = v;
-            settings.save();
-        });
-        addSwitch("Noise suppression (denoise)", settings.denoise, v -> {
-            settings.denoise = v;
-            settings.save();
-        });
-        addHint("Muted users from Windows: " + settings.mutedVoice.size());
-    }
-
-    private void addSection(String title) {
-        TextView tv = new TextView(this);
-        tv.setText(title);
-        tv.setTextColor(0xFF4ADE80);
-        tv.setTextSize(15);
-        tv.setTypeface(null, Typeface.BOLD);
-        tv.setPadding(0, dp(18), 0, dp(6));
-        settingsContent.addView(tv);
-    }
-
-    private void addHint(String text) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(0xFF9E9E9E);
-        tv.setTextSize(13);
-        tv.setPadding(0, dp(4), 0, dp(6));
-        settingsContent.addView(tv);
-    }
-
-    private void addSwitch(String label, boolean value, BoolSetter setter) {
-        Switch sw = new Switch(this);
-        sw.setText(label);
-        sw.setTextColor(0xFFE0E0E0);
-        sw.setTextSize(14);
-        sw.setChecked(value);
-        sw.setPadding(0, dp(8), 0, dp(8));
-        sw.setOnCheckedChangeListener((b, checked) -> setter.set(checked));
-        settingsContent.addView(sw);
-    }
-
-    private void addSeek(String title, int max, int value, String unit, IntConsumer onChange) {
-        final TextView label = new TextView(this);
-        label.setText(title + ": " + value + unit);
-        label.setTextColor(0xFFE0E0E0);
-        label.setTextSize(14);
-        label.setPadding(0, dp(8), 0, 0);
-        final SeekBar bar = new SeekBar(this);
-        bar.setMax(max);
-        bar.setProgress(value);
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                label.setText(title + ": " + progress + unit);
-                if (fromUser) {
-                    onChange.accept(progress);
-                }
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {
-            }
-        });
-        settingsContent.addView(label);
-        settingsContent.addView(bar);
-    }
-
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 }

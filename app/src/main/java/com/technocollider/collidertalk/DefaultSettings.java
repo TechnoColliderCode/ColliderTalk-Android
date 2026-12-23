@@ -21,6 +21,9 @@ public class DefaultSettings {
     private static final String ASSET = "default_settings.json";
     private static final String PREFS = "collidertalk_defaults";
     private static final String KEY_INSTALLED = "installed";
+    private static final String KEY_VERSION = "defaults_version";
+    /** Raise this number to import the Windows settings again after new keys are added. */
+    private static final int DEFAULTS_VERSION = 2;
 
     public static class Result {
         public int serversAdded = 0;
@@ -33,7 +36,7 @@ public class DefaultSettings {
     public static void installIfNeeded(Context ctx, ServerStore store, SettingsStore settings) {
         SharedPreferences prefs = ctx.getApplicationContext()
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        if (prefs.getBoolean(KEY_INSTALLED, false)) {
+        if (prefs.getInt(KEY_VERSION, 0) >= DEFAULTS_VERSION) {
             return;
         }
         String text = null;
@@ -53,7 +56,8 @@ public class DefaultSettings {
         }
         Result r = applyText(store, settings, text);
         if (r.ok) {
-            prefs.edit().putBoolean(KEY_INSTALLED, true).apply();
+            prefs.edit().putInt(KEY_VERSION, DEFAULTS_VERSION)
+                    .putBoolean(KEY_INSTALLED, true).apply();
         }
     }
 
