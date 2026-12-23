@@ -2,6 +2,7 @@ package com.technocollider.collidertalk;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -114,15 +115,33 @@ public class ServerActivity extends Activity implements
     private int myChannelId = 0;
 
     private TextView statusText;
-    private TextView chatToggle;
     private TextView chatLog;
-    private LinearLayout chatPanel;
     private LinearLayout channelList;
     private GridLayout voiceGrid;
     private EditText chatInput;
     private ScrollView chatScroll;
     private ImageButton micButton;
     private ImageButton deafenButton;
+
+    // Top icon tab bar and its pages
+    private ImageButton tabChannels;
+    private ImageButton tabChat;
+    private ImageButton tabPrivate;
+    private ImageButton tabMedia;
+    private ImageButton tabFiles;
+    private ImageButton tabStreaming;
+    private View pageChannels;
+    private View pageChat;
+    private View pagePrivate;
+    private View pagePlaceholder;
+    private TextView placeholderTitle;
+    private TextView placeholderText;
+    private TextView privateTarget;
+    private TextView privateLog;
+    private EditText privateInput;
+    private ScrollView privateScroll;
+    private int currentTab = 0;
+    private int privateTargetId = -1;
 
     private final Runnable pollEvents = new Runnable() {
         @Override
@@ -206,15 +225,30 @@ public class ServerActivity extends Activity implements
         TextView serverTitle = findViewById(R.id.serverTitle);
         TextView serverSub = findViewById(R.id.serverSub);
         statusText = findViewById(R.id.statusText);
-        chatToggle = findViewById(R.id.chatToggle);
         chatLog = findViewById(R.id.chatLog);
-        chatPanel = findViewById(R.id.chatPanel);
         channelList = findViewById(R.id.channelList);
         voiceGrid = findViewById(R.id.voiceGrid);
         chatInput = findViewById(R.id.chatInput);
         chatScroll = findViewById(R.id.chatScroll);
         micButton = findViewById(R.id.micButton);
         deafenButton = findViewById(R.id.deafenButton);
+
+        tabChannels = findViewById(R.id.tabChannels);
+        tabChat = findViewById(R.id.tabChat);
+        tabPrivate = findViewById(R.id.tabPrivate);
+        tabMedia = findViewById(R.id.tabMedia);
+        tabFiles = findViewById(R.id.tabFiles);
+        tabStreaming = findViewById(R.id.tabStreaming);
+        pageChannels = findViewById(R.id.pageChannels);
+        pageChat = findViewById(R.id.pageChat);
+        pagePrivate = findViewById(R.id.pagePrivate);
+        pagePlaceholder = findViewById(R.id.pagePlaceholder);
+        placeholderTitle = findViewById(R.id.placeholderTitle);
+        placeholderText = findViewById(R.id.placeholderText);
+        privateTarget = findViewById(R.id.privateTarget);
+        privateLog = findViewById(R.id.privateLog);
+        privateInput = findViewById(R.id.privateInput);
+        privateScroll = findViewById(R.id.privateScroll);
 
         serverTitle.setText(TextUtils.isEmpty(serverName) ? host : serverName);
         serverSub.setText(host + ":" + tcpPort);
@@ -254,7 +288,21 @@ public class ServerActivity extends Activity implements
         eventHandler.registerOnUserStateChange(this, true);
 
         findViewById(R.id.leaveButton).setOnClickListener(v -> finish());
-        chatToggle.setOnClickListener(v -> toggleChat());
+        tabChannels.setOnClickListener(v -> showTab(0));
+        tabChat.setOnClickListener(v -> showTab(1));
+        tabPrivate.setOnClickListener(v -> showTab(2));
+        tabMedia.setOnClickListener(v -> showTab(3));
+        tabFiles.setOnClickListener(v -> showTab(4));
+        tabStreaming.setOnClickListener(v -> showTab(5));
+        privateTarget.setOnClickListener(v -> pickPrivateTarget());
+        findViewById(R.id.privateSend).setOnClickListener(v -> sendPrivate());
+        privateInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
+                sendPrivate();
+                return true;
+            }
+            return false;
+        });
         micButton.setOnClickListener(v -> toggleMic());
         deafenButton.setOnClickListener(v -> toggleDeafen());
         findViewById(R.id.sendButton).setOnClickListener(v -> sendChat());
@@ -268,7 +316,7 @@ public class ServerActivity extends Activity implements
 
         updateMicButton();
         updateDeafenButton();
-        updateChatToggle();
+        showTab(0);
         rebuildAll();
         handler.post(pollEvents);
 
@@ -329,18 +377,104 @@ public class ServerActivity extends Activity implements
         chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
     }
 
-    // ---- Chat panel ----
+    // ---- Top icon tabs and pages ----
 
-    private void toggleChat() {
-        chatPanel.setVisibility(chatPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-        updateChatToggle();
-        if (chatPanel.getVisibility() == View.VISIBLE) {
+    private void showTab(int index) {
+        currentTab = index;
+        pageChannels.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
+        pageChat.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
+        pagePrivate.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
+        pagePlaceholder.setVisibility(index >= 3 ? View.VISIBLE : View.GONE);
+        if (index == 3) {
+            placeholderTitle.setText("Media");
+            placeholderText.setText("Media file playback is not in this Android build yet.");
+        } else if (index == 4) {
+            placeholderTitle.setText("Files");
+            placeholderText.setText("The server file list and file transfer are not in this Android build yet.");
+        } else if (index == 5) {
+            placeholderTitle.setText("Streaming");
+            placeholderText.setText("Media streaming is not in this Android build yet.");
+        }
+        int accent = 0xFF00D4AA;
+        int dim = 0xFF888888;
+        tabChannels.setColorFilter(currentTab == 0 ? accent : dim);
+        tabChat.setColorFilter(currentTab == 1 ? accent : dim);
+        tabPrivate.setColorFilter(currentTab == 2 ? accent : dim);
+        tabMedia.setColorFilter(currentTab == 3 ? accent : dim);
+        tabFiles.setColorFilter(currentTab == 4 ? accent : dim);
+        tabStreaming.setColorFilter(currentTab == 5 ? accent : dim);
+        if (index == 1) {
             chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
+        } else if (index == 2) {
+            privateScroll.post(() -> privateScroll.fullScroll(View.FOCUS_DOWN));
         }
     }
 
-    private void updateChatToggle() {
-        chatToggle.setTextColor(chatPanel.getVisibility() == View.VISIBLE ? 0xFF00D4AA : 0xFF888888);
+    private void appendPrivate(String line) {
+        privateLog.append(line + "\n");
+        privateScroll.post(() -> privateScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void pickPrivateTarget() {
+        if (ttclient == null) {
+            return;
+        }
+        int myId = ttclient.getMyUserID();
+        final List<User> targets = new ArrayList<>();
+        for (User u : users.values()) {
+            if (u.nUserID != myId) {
+                targets.add(u);
+            }
+        }
+        Collections.sort(targets, (a, b) ->
+                displayName(a).toLowerCase(Locale.ROOT)
+                        .compareTo(displayName(b).toLowerCase(Locale.ROOT)));
+        if (targets.isEmpty()) {
+            appendPrivate("[private] No other users online");
+            return;
+        }
+        final String[] names = new String[targets.size()];
+        int checked = -1;
+        for (int i = 0; i < targets.size(); i++) {
+            names[i] = displayName(targets.get(i));
+            if (targets.get(i).nUserID == privateTargetId) {
+                checked = i;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Send private message to")
+                .setSingleChoiceItems(names, checked, (d, which) -> {
+                    privateTargetId = targets.get(which).nUserID;
+                    privateTarget.setText("To: " + names[which] + " \u25BE");
+                    d.dismiss();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void sendPrivate() {
+        if (ttclient == null || !loggedIn) {
+            return;
+        }
+        String text = privateInput.getText().toString().trim();
+        if (text.isEmpty()) {
+            return;
+        }
+        if (privateTargetId <= 0 || !users.containsKey(privateTargetId)) {
+            appendPrivate("[private] Pick a user first (tap To:)");
+            return;
+        }
+        TextMessage msg = new TextMessage();
+        msg.nMsgType = TextMsgType.MSGTYPE_USER;
+        msg.nToUserID = privateTargetId;
+        msg.szMessage = text;
+        int cmdid = ttclient.doTextMessage(msg);
+        if (cmdid <= 0) {
+            appendPrivate("[private] Send failed");
+        } else {
+            privateInput.setText("");
+            playSound("message_self", "message_self");
+        }
     }
 
     private void sendChat() {
@@ -990,6 +1124,12 @@ public class ServerActivity extends Activity implements
     @Override
     public void onCmdUserLoggedOut(User user) {
         users.remove(user.nUserID);
+        if (user.nUserID == privateTargetId) {
+            privateTargetId = -1;
+            if (privateTarget != null) {
+                privateTarget.setText("To: Select user \u25BE");
+            }
+        }
         rebuildAll();
     }
 
@@ -1069,7 +1209,7 @@ public class ServerActivity extends Activity implements
                     : (!TextUtils.isEmpty(msg.szFromUsername) ? msg.szFromUsername : "#" + msg.nFromUserID);
         }
         if (msg.nMsgType == TextMsgType.MSGTYPE_USER) {
-            appendChat("[private] " + name + ": " + msg.szMessage);
+            appendPrivate("[private] " + name + ": " + msg.szMessage);
             playSound("private_message", "private_message");
             speakEvent("Private message from " + name);
         } else {

@@ -15,6 +15,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -151,6 +152,23 @@ public class SettingsUi {
                 {"Help", "How to use ColliderTalk"},
                 {"About", "Version information"},
         };
+        // Colored menu icons, like TeamTalk X settings.
+        int[] iconRes = {
+                R.drawable.ic_person,
+                R.drawable.ic_set_volume,
+                R.drawable.ic_set_edit,
+                R.drawable.ic_set_status,
+                R.drawable.ic_set_bell,
+                R.drawable.ic_set_monitor,
+                R.drawable.ic_set_music,
+                R.drawable.ic_set_keyboard,
+                R.drawable.ic_set_help,
+                R.drawable.ic_set_info,
+        };
+        int[] iconColor = {
+                0xFF4CAF50, 0xFF2196F3, 0xFFFF9800, 0xFF9C27B0, 0xFFF44336,
+                0xFF00BCD4, 0xFFE91E63, 0xFF3F51B5, 0xFFFFC107, 0xFF009688,
+        };
         for (int i = 0; i < items.length; i++) {
             final int index = i;
             LinearLayout row = new LinearLayout(activity);
@@ -159,6 +177,13 @@ public class SettingsUi {
             row.setBackgroundResource(R.drawable.bg_card);
             row.setPadding(dp(14), dp(12), dp(14), dp(12));
             row.setClickable(true);
+
+            ImageView icon = new ImageView(activity);
+            icon.setImageResource(iconRes[i]);
+            icon.setColorFilter(iconColor[i]);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(26), dp(26));
+            ilp.rightMargin = dp(12);
+            row.addView(icon, ilp);
 
             LinearLayout col = new LinearLayout(activity);
             col.setOrientation(LinearLayout.VERTICAL);
