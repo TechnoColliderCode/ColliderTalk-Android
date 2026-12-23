@@ -20,8 +20,8 @@ android {
         applicationId "com.technocollider.collidertalk"
         minSdk 27
         targetSdk 35
-        versionCode 5
-        versionName "0.4.1"
+        versionCode 6
+        versionName "0.5.0"
         buildConfigField "String", "TEAMTALK_REG_NAME", "\"${regName}\""
         buildConfigField "String", "TEAMTALK_REG_KEY", "\"${regKey}\""
         ndk {
@@ -75,4 +75,6 @@ android {
 
 dependencies {
     implementation files('libs/TeamTalk5.jar')
+    implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
+    implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
 }

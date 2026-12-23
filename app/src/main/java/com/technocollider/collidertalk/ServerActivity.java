@@ -195,6 +195,7 @@ public class ServerActivity extends Activity implements
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_server);
+        applySystemBarInsets(findViewById(R.id.serverRoot));
 
         Intent intent = getIntent();
         String serverName = intent.getStringExtra("name");
@@ -357,6 +358,27 @@ public class ServerActivity extends Activity implements
 
     private static String nullToEmpty(String s) {
         return s == null ? "" : s;
+    }
+
+    /** Keeps the top bar below the status bar and the controls above the Samsung nav buttons. */
+    private void applySystemBarInsets(View root) {
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top;
+            int bottom;
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars()
+                                | android.view.WindowInsets.Type.ime());
+                top = bars.top;
+                bottom = bars.bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            v.setPadding(0, top, 0, bottom);
+            return insets;
+        });
+        root.requestApplyInsets();
     }
 
     private int dp(int v) {

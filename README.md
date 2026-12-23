@@ -6,10 +6,9 @@ It uses the BearWare TeamTalk 5 SDK for Android (Java).
 
 ## Main screen (GalCoy / WhatsApp style)
 
-Black background with green accents, and a 3-button bottom bar.
+Black background with green accents, a "ColliderTalk" title bar on top, and a 3-button bottom bar.
 
-- **Direct Messages** (left): placeholder page. TTCom monitors are not in this
-  build yet.
+- **Direct Messages** (left): TTCom users seen by online monitors. Tap a user to open a chat and send a direct message through the monitor.
 - **Server List** (middle): the default page.
   - Header: "Saved Servers" and a green "+ Add New Server" button.
   - Server cards: dark card with a thin green border. Each card shows the server
@@ -19,7 +18,7 @@ Black background with green accents, and a 3-button bottom bar.
     form filled with the saved values.
   - **Delete** button: red button with a trash icon. It asks before deleting.
   - Saved servers are kept on the device.
-- **Settings** (right): placeholder page. Settings are not in this build yet.
+- **Settings** (right): all Windows Settings pages, including Monitor (TTCom monitors) and Media Bot (Parekoy music bot).
 
 The selected bottom button has a rounded green-tinted pill behind its icon and
 bold white text, like WhatsApp.
@@ -46,11 +45,24 @@ The server screen still uses the ColliderTalk dark theme from Windows:
 - Bottom control bar: round Mic button (red when off, green when on) and Deafen
   button (mutes all sound and stops the mic).
 
+## Monitor and Media Bot
+
+- **Settings > Monitor**: add a TTCom monitor from a saved server or by hand.
+  Start/Stop Monitoring, Auto-Login on Start, event switches, and the activity
+  log. Monitors log in with client name "ColliderTalk Monitor". Direct Messages
+  on the home screen uses the users seen by running monitors.
+- **Settings > Media Bot**: add the Parekoy music bot for a saved server. The
+  bot engine comes from the Parekoy Android open-source project
+  (https://github.com/Walter0506/PareKoy-Music-Bot-android-source). It uses
+  yt-dlp and ffmpeg (youtubedl-android) to play songs from YouTube and links
+  into the TeamTalk channel. Type commands in the bot's channel or in private
+  chat: `p <song>`, `q`, `n`, `s`, `b`, `v <0-100>`, `help`.
+
 ## Not in this build yet
 
-Camera, Record, Share Screen and Raise Hand buttons; encryption (TLS) UI; private
-messages; voice effects; file transfer and TT file import; media streaming;
-desktop view; TTCom monitors/direct messages; the Settings page.
+Camera, Record, Share Screen and Raise Hand buttons; encryption (TLS) UI for the
+main server screen; voice effects; file transfer and TT file import; media
+streaming tab; desktop view; DJ mode and Premium features of Parekoy.
 
 ## Build the APK (free, in GitHub Actions)
 
@@ -111,3 +123,7 @@ The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 TeamTalk 5 SDK (c) BearWare.dk. Use of the SDK follows the BearWare TeamTalk 5
 SDK License Agreement.
+
+The Media Bot uses the Parekoy music bot source code by Walter0506
+(https://github.com/Walter0506/PareKoy-Music-Bot-android-source, GPL-3.0) and
+the youtubedl-android library by junkfood02.

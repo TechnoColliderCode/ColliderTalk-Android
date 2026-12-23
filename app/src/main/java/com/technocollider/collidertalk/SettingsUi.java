@@ -8,12 +8,15 @@ import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -26,9 +29,14 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Vector;
 import java.util.function.IntConsumer;
+
+import com.parekoy.android.MediaBotManager;
+import com.parekoy.android.ServerProfile;
 
 import dk.bearware.IntPtr;
 import dk.bearware.SoundDevice;
@@ -88,6 +96,9 @@ public class SettingsUi {
 
     private boolean atRoot = true;
 
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private Runnable tick;
+
     // Profile picture preview
     private TextView profilePreview;
 
@@ -119,6 +130,17 @@ public class SettingsUi {
         return atRoot;
     }
 
+    public void detach() {
+        stopTick();
+    }
+
+    private void stopTick() {
+        if (tick != null) {
+            ui.removeCallbacks(tick);
+            tick = null;
+        }
+    }
+
     private int dp(int v) {
         return Math.round(v * activity.getResources().getDisplayMetrics().density);
     }
@@ -134,6 +156,7 @@ public class SettingsUi {
     // ---- Root menu (Windows left nav list) ----
 
     public void showRoot() {
+        stopTick();
         atRoot = true;
         profilePreview = null;
         inputValueTv = null;
@@ -234,12 +257,10 @@ public class SettingsUi {
                 showNotifications();
                 break;
             case 5:
-                showNotInBuild("Monitor",
-                        "The built-in TTCom monitor is not in this Android build yet.");
+                showMonitorList();
                 break;
             case 6:
-                showNotInBuild("Media Bot",
-                        "The built-in Media Bot (music bot) is not in this Android build yet.");
+                showMediaBot();
                 break;
             case 7:
                 showShortcuts();
@@ -256,6 +277,7 @@ public class SettingsUi {
     }
 
     private LinearLayout subPage(String title) {
+        stopTick();
         atRoot = false;
         profilePreview = null;
         inputValueTv = null;
@@ -798,7 +820,7 @@ public class SettingsUi {
             settings.save();
         });
         body.addView(dm[0]);
-        addHint(body, "Off by default. When on, a banner appears in ColliderTalk when somebody sends a direct message to one of your monitors. Click the banner to open the chat. Monitors are not in this Android build yet.");
+        addHint(body, "Off by default. When on, a banner appears in ColliderTalk when somebody sends a direct message to one of your monitors. Tap the banner to open the chat in Direct Messages.");
 
         List<String> schemes = soundSchemes();
         final String[] schemeArr = schemes.toArray(new String[0]);
@@ -1071,6 +1093,519 @@ public class SettingsUi {
         desc.setTextColor(TEXT);
         desc.setTextSize(13);
         body.addView(desc);
+    }
+
+    // ---- Monitor (TTCom monitor, ported from the Windows Settings > Monitor page) ----
+
+    private TextView smallBtn(String text, int bgRes, int color, Runnable onClick) {
+        TextView tv = new TextView(activity);
+        tv.setText(text);
+        tv.setTextColor(color);
+        tv.setTextSize(11);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setBackgroundResource(bgRes);
+        tv.setPadding(dp(10), dp(6), dp(10), dp(6));
+        tv.setClickable(true);
+        tv.setFocusable(true);
+        tv.setOnClickListener(v -> onClick.run());
+        return tv;
+    }
+
+    private EditText formInput(LinearLayout form, String hint, String value) {
+        EditText e = makeInput(hint, value, false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        form.addView(e, lp);
+        return e;
+    }
+
+    private static int parseInt(String s, int fallback) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private void showMonitorList() {
+        LinearLayout body = subPage("Monitor");
+        addDesc(body, "An Option to Add Monitors To servers To Be Notified! A monitor is a silent login (client name ColliderTalk Monitor) that watches one server. Start a monitor to see its users in Direct Messages.");
+        final MonitorManager mm = MonitorManager.get(activity);
+        final MonitorStore ms = mm.store();
+        List<MonitorStore.Monitor> list = ms.load();
+        if (list.isEmpty()) {
+            addHint(body, "No monitors yet. Tap Add Monitor to add one.");
+        }
+        final Map<String, TextView> stateViews = new HashMap<>();
+        for (final MonitorStore.Monitor m : list) {
+            LinearLayout card = new LinearLayout(activity);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.bg_card);
+            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+            card.setClickable(true);
+
+            TextView name = new TextView(activity);
+            name.setText(m.title() + "  \u2014  " + m.host + ":" + m.tcpPort);
+            name.setTextColor(TEXT);
+            name.setTextSize(14);
+            name.setTypeface(null, Typeface.BOLD);
+            card.addView(name);
+
+            TextView state = new TextView(activity);
+            state.setText(mm.state(m.id));
+            state.setTextColor(DIM);
+            state.setTextSize(12);
+            state.setPadding(0, dp(2), 0, 0);
+            card.addView(state);
+            stateViews.put(m.id, state);
+
+            LinearLayout btns = new LinearLayout(activity);
+            btns.setOrientation(LinearLayout.HORIZONTAL);
+            btns.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.topMargin = dp(8);
+            TextView edit = smallBtn("Edit", R.drawable.bg_btn_tertiary, TEXT,
+                    () -> showMonitorEdit(ms.get(m.id), false));
+            btns.addView(edit);
+            TextView del = smallBtn("Delete", R.drawable.bg_btn_red, 0xFFFFFFFF, () ->
+                    new AlertDialog.Builder(activity)
+                            .setTitle("Delete monitor")
+                            .setMessage("Delete " + m.title() + "?")
+                            .setPositiveButton("Delete", (d, w) -> {
+                                mm.stop(m.id);
+                                ms.delete(m.id);
+                                showMonitorList();
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show());
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.leftMargin = dp(8);
+            btns.addView(del, dlp);
+            card.addView(btns, blp);
+
+            card.setOnClickListener(v -> showMonitorDetail(m.id));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(8);
+            body.addView(card, lp);
+        }
+        addButton(body, "+ Add Monitor", R.drawable.bg_btn_accent, 0xFF000000, this::addMonitorPickSource);
+        tick = new Runnable() {
+            @Override
+            public void run() {
+                for (Map.Entry<String, TextView> e : stateViews.entrySet()) {
+                    e.getValue().setText(mm.state(e.getKey()));
+                }
+                ui.postDelayed(this, 1000);
+            }
+        };
+        ui.post(tick);
+    }
+
+    private void addMonitorPickSource() {
+        List<ServerStore.ServerEntry> servers = new ServerStore(activity).load();
+        String[] options = new String[servers.size() + 1];
+        for (int i = 0; i < servers.size(); i++) {
+            ServerStore.ServerEntry s = servers.get(i);
+            String title = s.name == null || s.name.trim().isEmpty() ? s.host : s.name;
+            options[i] = title + "  \u2014  " + s.host;
+        }
+        options[servers.size()] = "Enter details manually";
+        new AlertDialog.Builder(activity)
+                .setTitle("Add Monitor")
+                .setItems(options, (d, which) -> {
+                    MonitorStore.Monitor m = new MonitorStore.Monitor();
+                    if (which < servers.size()) {
+                        ServerStore.ServerEntry s = servers.get(which);
+                        m.name = s.name == null || s.name.trim().isEmpty() ? s.host : s.name;
+                        m.host = s.host;
+                        m.tcpPort = s.tcpPort;
+                        m.udpPort = s.udpPort;
+                        m.username = s.username;
+                        m.password = s.password;
+                        m.channel = s.channel;
+                        m.encrypted = s.encrypted;
+                        m.serverId = s.id;
+                    }
+                    showMonitorEdit(m, true);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showMonitorEdit(final MonitorStore.Monitor m, boolean isNew) {
+        final MonitorManager mm = MonitorManager.get(activity);
+        final MonitorStore ms = mm.store();
+        LinearLayout form = new LinearLayout(activity);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(10), dp(20), dp(10));
+
+        final EditText fName = formInput(form, "Monitor (TTCom) name", m.name);
+        final EditText fHost = formInput(form, "Host", m.host);
+        final EditText fTcp = formInput(form, "TCP Port", String.valueOf(m.tcpPort));
+        final EditText fUdp = formInput(form, "UDP Port", String.valueOf(m.udpPort));
+        final EditText fUser = formInput(form, "Username", m.username);
+        final EditText fPass = formInput(form, "Password", m.password);
+        final EditText fNick = formInput(form, "Nickname", m.nickname);
+        final EditText fChan = formInput(form, "Channel to join", m.channel);
+        final EditText fChanPass = formInput(form, "Channel password", m.channelPassword);
+        final EditText fStatus = formInput(form, "Status message", m.statusMsg);
+        final Switch enc = makeSwitch("Encrypted (TLS)", m.encrypted);
+        form.addView(enc);
+        final Switch auto = makeSwitch("Auto-Login on Start", m.autoLogin);
+        form.addView(auto);
+
+        ScrollView sv = new ScrollView(activity);
+        sv.addView(form);
+        final AlertDialog dialog = new AlertDialog.Builder(activity)
+                .setTitle(isNew ? "Add Monitor" : "Edit Monitor")
+                .setView(sv)
+                .setPositiveButton("Save", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    String host = fHost.getText().toString().trim();
+                    if (host.isEmpty()) {
+                        info("Monitor", "The server host is required.");
+                        return;
+                    }
+                    String name = fName.getText().toString().trim();
+                    m.name = name.isEmpty() ? host : name;
+                    m.host = host;
+                    m.tcpPort = parseInt(fTcp.getText().toString(), 10333);
+                    m.udpPort = parseInt(fUdp.getText().toString(), m.tcpPort);
+                    m.username = fUser.getText().toString().trim();
+                    m.password = fPass.getText().toString();
+                    m.nickname = fNick.getText().toString().trim();
+                    m.channel = fChan.getText().toString().trim();
+                    m.channelPassword = fChanPass.getText().toString();
+                    m.statusMsg = fStatus.getText().toString().trim();
+                    m.encrypted = enc.isChecked();
+                    m.autoLogin = auto.isChecked();
+                    ms.put(m);
+                    dialog.dismiss();
+                    showMonitorList();
+                }));
+        dialog.show();
+    }
+
+    private void showMonitorDetail(final String id) {
+        final MonitorManager mm = MonitorManager.get(activity);
+        final MonitorStore ms = mm.store();
+        MonitorStore.Monitor m = ms.get(id);
+        if (m == null) {
+            showMonitorList();
+            return;
+        }
+        LinearLayout body = subPage("Monitor");
+        TextView title = new TextView(activity);
+        title.setText(m.title() + "  \u2014  " + m.host + ":" + m.tcpPort);
+        title.setTextColor(TEXT);
+        title.setTextSize(15);
+        title.setTypeface(null, Typeface.BOLD);
+        body.addView(title);
+
+        final TextView stateTv = new TextView(activity);
+        stateTv.setText(mm.state(id));
+        stateTv.setTextColor(DIM);
+        stateTv.setTextSize(12);
+        stateTv.setPadding(0, dp(2), 0, dp(8));
+        body.addView(stateTv);
+
+        final Button toggle = addButton(body,
+                mm.isRunning(id) ? "Stop Monitoring" : "Start Monitoring",
+                R.drawable.bg_btn_accent, 0xFF000000, () -> {
+                    if (mm.isRunning(id)) {
+                        MonitorStore.Monitor cur = ms.get(id);
+                        if (cur != null) {
+                            cur.autoLogin = false;
+                            ms.put(cur);
+                        }
+                        mm.stop(id);
+                    } else {
+                        mm.start(id);
+                    }
+                    showMonitorDetail(id);
+                });
+        addHint(body, "Start Monitoring connects this monitor in the background. Stop Monitoring also turns Auto-Login off.");
+
+        TextView evTitle = new TextView(activity);
+        evTitle.setText("Notify me when:");
+        evTitle.setTextColor(ACCENT);
+        evTitle.setTextSize(14);
+        evTitle.setTypeface(null, Typeface.BOLD);
+        evTitle.setPadding(0, dp(12), 0, dp(4));
+        body.addView(evTitle);
+
+        for (int i = 0; i < MonitorStore.EVENT_KEYS.length; i++) {
+            final String key = MonitorStore.EVENT_KEYS[i];
+            CheckBox cb = new CheckBox(activity);
+            cb.setText(MonitorStore.EVENT_LABELS[i]);
+            cb.setTextColor(TEXT);
+            cb.setTextSize(13);
+            cb.setChecked(m.eventOn(key));
+            cb.setOnCheckedChangeListener((b, checked) -> {
+                MonitorStore.Monitor cur = ms.get(id);
+                if (cur != null) {
+                    cur.events.put(key, checked);
+                    ms.put(cur);
+                }
+            });
+            body.addView(cb);
+        }
+
+        TextView actTitle = new TextView(activity);
+        actTitle.setText("Monitor activity:");
+        actTitle.setTextColor(ACCENT);
+        actTitle.setTextSize(14);
+        actTitle.setTypeface(null, Typeface.BOLD);
+        actTitle.setPadding(0, dp(12), 0, dp(4));
+        body.addView(actTitle);
+
+        final TextView logView = new TextView(activity);
+        logView.setTextColor(TEXT);
+        logView.setTextSize(11);
+        logView.setPadding(dp(8), dp(8), dp(8), dp(8));
+        logView.setText(joinLines(mm.logLines(id)));
+        ScrollView logScroll = new ScrollView(activity);
+        logScroll.setBackgroundResource(R.drawable.bg_input);
+        logScroll.addView(logView);
+        LinearLayout.LayoutParams lvp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
+        body.addView(logScroll, lvp);
+
+        tick = new Runnable() {
+            @Override
+            public void run() {
+                stateTv.setText(mm.state(id));
+                logView.setText(joinLines(mm.logLines(id)));
+                ui.postDelayed(this, 1000);
+            }
+        };
+        ui.post(tick);
+    }
+
+    private static String joinLines(List<String> lines) {
+        StringBuilder sb = new StringBuilder();
+        for (String l : lines) {
+            sb.append(l).append('\n');
+        }
+        return sb.toString();
+    }
+
+    // ---- Media Bot (Parekoy music bot, ported from the Parekoy Android source) ----
+
+    private void showMediaBot() {
+        LinearLayout body = subPage("Media Bot");
+        addDesc(body, "Parekoy music bot. Type commands in the bot's channel or in private chat. Type help for the command list. Example: p never gonna give you up");
+        final MediaBotManager bm = MediaBotManager.get(activity);
+        List<ServerProfile> list = bm.profiles();
+        if (list.isEmpty()) {
+            addHint(body, "No media bots yet. Tap Add Media Bot to add one from your saved servers.");
+        }
+        final Map<String, TextView> stateViews = new HashMap<>();
+        for (final ServerProfile p : list) {
+            LinearLayout card = new LinearLayout(activity);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.bg_card);
+            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+            TextView name = new TextView(activity);
+            name.setText(p.title() + "  \u2014  " + p.host + ":" + p.tcpPort);
+            name.setTextColor(TEXT);
+            name.setTextSize(14);
+            name.setTypeface(null, Typeface.BOLD);
+            card.addView(name);
+
+            TextView info = new TextView(activity);
+            info.setText("Nickname: " + p.nickname + "  \u2022  Volume: " + p.volume);
+            info.setTextColor(DIM);
+            info.setTextSize(11);
+            info.setPadding(0, dp(2), 0, 0);
+            card.addView(info);
+
+            TextView state = new TextView(activity);
+            state.setText(bm.state(p.id));
+            state.setTextColor(DIM);
+            state.setTextSize(12);
+            state.setPadding(0, dp(2), 0, 0);
+            card.addView(state);
+            stateViews.put(p.id, state);
+
+            LinearLayout btns = new LinearLayout(activity);
+            btns.setOrientation(LinearLayout.HORIZONTAL);
+            btns.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.topMargin = dp(8);
+            btns.addView(smallBtn(bm.isRunning(p.id) ? "Stop" : "Start",
+                    R.drawable.bg_btn_accent, 0xFF000000, () -> {
+                        if (bm.isRunning(p.id)) {
+                            bm.stop(p.id);
+                        } else {
+                            ServerProfile fresh = bm.profile(p.id);
+                            bm.start(fresh != null ? fresh : p);
+                        }
+                        showMediaBot();
+                    }));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.leftMargin = dp(8);
+            TextView edit = smallBtn("Edit", R.drawable.bg_btn_tertiary, TEXT,
+                    () -> showMediaBotEdit(bm.profile(p.id), false));
+            btns.addView(edit, slp);
+            TextView logBtn = smallBtn("Log", R.drawable.bg_btn_tertiary, TEXT,
+                    () -> showMediaBotLog(p.id));
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            llp.leftMargin = dp(8);
+            btns.addView(logBtn, llp);
+            TextView del = smallBtn("Delete", R.drawable.bg_btn_red, 0xFFFFFFFF, () ->
+                    new AlertDialog.Builder(activity)
+                            .setTitle("Delete media bot")
+                            .setMessage("Delete " + p.title() + "?")
+                            .setPositiveButton("Delete", (d, w) -> {
+                                bm.deleteProfile(p.id);
+                                showMediaBot();
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show());
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.leftMargin = dp(8);
+            btns.addView(del, dlp);
+            card.addView(btns, blp);
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(8);
+            body.addView(card, lp);
+        }
+        addButton(body, "+ Add Media Bot", R.drawable.bg_btn_accent, 0xFF000000,
+                this::addMediaBotPickSource);
+        addHint(body, "The first start unpacks yt-dlp and ffmpeg in the background. Songs wait for them. A bot runs while ColliderTalk is open.");
+        tick = new Runnable() {
+            @Override
+            public void run() {
+                for (Map.Entry<String, TextView> e : stateViews.entrySet()) {
+                    e.getValue().setText(bm.state(e.getKey()));
+                }
+                ui.postDelayed(this, 1000);
+            }
+        };
+        ui.post(tick);
+    }
+
+    private void addMediaBotPickSource() {
+        List<ServerStore.ServerEntry> servers = new ServerStore(activity).load();
+        String[] options = new String[servers.size() + 1];
+        for (int i = 0; i < servers.size(); i++) {
+            ServerStore.ServerEntry s = servers.get(i);
+            String title = s.name == null || s.name.trim().isEmpty() ? s.host : s.name;
+            options[i] = title + "  \u2014  " + s.host;
+        }
+        options[servers.size()] = "Enter details manually";
+        new AlertDialog.Builder(activity)
+                .setTitle("Add Media Bot")
+                .setItems(options, (d, which) -> {
+                    ServerProfile p = new ServerProfile();
+                    if (which < servers.size()) {
+                        ServerStore.ServerEntry s = servers.get(which);
+                        p.name = s.name == null || s.name.trim().isEmpty() ? s.host : s.name;
+                        p.host = s.host;
+                        p.tcpPort = s.tcpPort;
+                        p.udpPort = s.udpPort;
+                        p.username = s.username;
+                        p.password = s.password;
+                        p.channel = s.channel;
+                        p.encrypted = s.encrypted;
+                    }
+                    showMediaBotEdit(p, true);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showMediaBotEdit(final ServerProfile p, boolean isNew) {
+        if (p == null) {
+            return;
+        }
+        final MediaBotManager bm = MediaBotManager.get(activity);
+        LinearLayout form = new LinearLayout(activity);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(10), dp(20), dp(10));
+
+        final EditText fName = formInput(form, "Server name", p.name);
+        final EditText fHost = formInput(form, "Host", p.host);
+        final EditText fTcp = formInput(form, "TCP Port", String.valueOf(p.tcpPort));
+        final EditText fUdp = formInput(form, "UDP Port", String.valueOf(p.udpPort));
+        final EditText fUser = formInput(form, "Username", p.username);
+        final EditText fPass = formInput(form, "Password", p.password);
+        final EditText fNick = formInput(form, "Bot nickname", p.nickname);
+        final EditText fChan = formInput(form, "Channel to join (empty = follow)", p.channel);
+        final EditText fChanPass = formInput(form, "Channel password", p.channelPassword);
+        final EditText fVol = formInput(form, "Volume (0-100)", String.valueOf(p.volume));
+        final EditText fAdmins = formInput(form, "Bot admins (comma-separated)", p.admins);
+        final Switch enc = makeSwitch("Encrypted (TLS)", p.encrypted);
+        form.addView(enc);
+
+        ScrollView sv = new ScrollView(activity);
+        sv.addView(form);
+        final AlertDialog dialog = new AlertDialog.Builder(activity)
+                .setTitle(isNew ? "Add Media Bot" : "Edit Media Bot")
+                .setView(sv)
+                .setPositiveButton("Save", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    String host = fHost.getText().toString().trim();
+                    if (host.isEmpty()) {
+                        info("Media Bot", "The server host is required.");
+                        return;
+                    }
+                    String name = fName.getText().toString().trim();
+                    p.name = name.isEmpty() ? host : name;
+                    p.host = host;
+                    p.tcpPort = parseInt(fTcp.getText().toString(), 10333);
+                    p.udpPort = parseInt(fUdp.getText().toString(), p.tcpPort);
+                    p.username = fUser.getText().toString().trim();
+                    p.password = fPass.getText().toString();
+                    String nick = fNick.getText().toString().trim();
+                    p.nickname = nick.isEmpty() ? "Parekoy" : nick;
+                    p.channel = fChan.getText().toString().trim();
+                    p.channelPassword = fChanPass.getText().toString();
+                    int vol = parseInt(fVol.getText().toString(), 40);
+                    p.volume = Math.max(0, Math.min(100, vol));
+                    p.admins = fAdmins.getText().toString().trim();
+                    p.encrypted = enc.isChecked();
+                    bm.saveProfile(p);
+                    dialog.dismiss();
+                    showMediaBot();
+                }));
+        dialog.show();
+    }
+
+    private void showMediaBotLog(String id) {
+        final MediaBotManager bm = MediaBotManager.get(activity);
+        ServerProfile p = bm.profile(id);
+        String name = p != null ? p.title() : "";
+        TextView tv = new TextView(activity);
+        tv.setText(bm.logText(name).isEmpty() ? "No log lines yet." : bm.logText(name));
+        tv.setTextColor(TEXT);
+        tv.setTextSize(11);
+        tv.setPadding(dp(12), dp(12), dp(12), dp(12));
+        ScrollView sv = new ScrollView(activity);
+        sv.addView(tv);
+        new AlertDialog.Builder(activity)
+                .setTitle("Media Bot log")
+                .setView(sv)
+                .setPositiveButton("Close", null)
+                .show();
     }
 
     // ---- Activity results (picture picker, sound scheme folder) ----
