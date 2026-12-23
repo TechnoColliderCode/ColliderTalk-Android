@@ -44,6 +44,8 @@ public final class MediaBotManager {
     private final SimpleDateFormat time = new SimpleDateFormat("HH:mm:ss", Locale.US);
     private volatile boolean warming;
     private volatile boolean toolsReady;
+    private static final String BOT_PREFS = "collidertalk_media_bots";
+    private static final String KEY_RUNNING_IDS = "running_ids";
 
     private static final class Running {
         final ServerProfile profile;
@@ -139,6 +141,52 @@ public final class MediaBotManager {
         });
     }
 
+    public void appLog(String line) {
+        addLog("App", line);
+    }
+
+    /** Saves which media bots should run, so the phone can bring them back after closing the app. */
+    private void setRunningId(String id, boolean on) {
+        try {
+            android.content.SharedPreferences p =
+                    app.getSharedPreferences(BOT_PREFS, Context.MODE_PRIVATE);
+            java.util.Set<String> ids = new java.util.HashSet<>(
+                    p.getStringSet(KEY_RUNNING_IDS, new java.util.HashSet<>()));
+            if (on) {
+                ids.add(id);
+            } else {
+                ids.remove(id);
+            }
+            p.edit().putStringSet(KEY_RUNNING_IDS, ids).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Starts again the bots that were running when Android closed the app. */
+    public void restoreRunning() {
+        try {
+            android.content.SharedPreferences p =
+                    app.getSharedPreferences(BOT_PREFS, Context.MODE_PRIVATE);
+            java.util.Set<String> ids = p.getStringSet(KEY_RUNNING_IDS, null);
+            if (ids == null || ids.isEmpty()) {
+                return;
+            }
+            for (String id : new ArrayList<>(ids)) {
+                if (isRunning(id)) {
+                    continue;
+                }
+                ServerProfile prof = ServerStore.get(app, id);
+                if (prof == null) {
+                    setRunningId(id, false);
+                    continue;
+                }
+                addLog("App", "Bringing " + prof.title() + " back after the phone closed the app");
+                start(prof);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void addLog(String name, String line) {
         synchronized (this) {
             log.add(time.format(new Date()) + " [" + name + "] " + line);
@@ -175,6 +223,7 @@ public final class MediaBotManager {
 
     public void deleteProfile(String id) {
         stop(id);
+        setRunningId(id, false);
         ServerStore.delete(app, id);
         changed();
     }
@@ -246,6 +295,7 @@ public final class MediaBotManager {
             running.put(p.id, r);
             lastState.put(p.id, "Starting...");
         }
+        setRunningId(p.id, true);
         r.thread = new Thread(() -> runBot(r, p), "media-bot-" + p.title());
         r.thread.setPriority(Thread.NORM_PRIORITY);
         r.thread.start();
@@ -402,6 +452,7 @@ public final class MediaBotManager {
                 }
                 noneLeft = running.isEmpty();
             }
+            setRunningId(id, false);
             addLog(name, "Bot stopped");
             if (noneLeft) {
                 MediaBotService.stop(app);
@@ -421,6 +472,7 @@ public final class MediaBotManager {
             return;
         }
         r.stopRequested = true;
+        setRunningId(id, false);
         ParekoyBot b = r.bot;
         if (b != null) {
             try {

@@ -9,6 +9,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.wifi.WifiManager;
@@ -23,7 +26,8 @@ import java.util.List;
 
 /**
  * Foreground service that keeps the Parekoy media bots connected while ColliderTalk is in
- * the background. It holds a wake lock and a Wi-Fi lock for as long as any bot runs.
+ * the background. It holds a wake lock, a Wi-Fi lock and an active media session, so the
+ * phone treats ColliderTalk as a music player and leaves it running.
  */
 public class MediaBotService extends Service {
 
@@ -35,6 +39,7 @@ public class MediaBotService extends Service {
     private PowerManager.WakeLock wake;
     private WifiManager.WifiLock wifi;
     private ConnectivityManager.NetworkCallback netCb;
+    private MediaSession session;
 
     /** Starts or keeps the service alive. Safe to call from the main thread. */
     public static void start(Context c) {
@@ -92,6 +97,24 @@ public class MediaBotService extends Service {
         }
         holdLocks();
         watchNetwork();
+        startMediaSession();
+    }
+
+    private void startMediaSession() {
+        try {
+            session = new MediaSession(this, "ColliderTalkMediaBot");
+            session.setPlaybackState(new PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                    .setActions(0)
+                    .build());
+            session.setMetadata(new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, "ColliderTalk Media Bot")
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, "Media Bot")
+                    .build());
+            session.setActive(true);
+        } catch (Throwable t) {
+            session = null;
+        }
     }
 
     private void holdLocks() {
@@ -144,7 +167,7 @@ public class MediaBotService extends Service {
         }
     }
 
-    private void goForeground() {
+    private boolean goForeground() {
         try {
             Notification n = build(this);
             if (Build.VERSION.SDK_INT >= 29) {
@@ -152,20 +175,34 @@ public class MediaBotService extends Service {
             } else {
                 startForeground(NOTE_ID, n);
             }
-        } catch (Throwable ignored) {
+            return true;
+        } catch (Throwable t) {
+            try {
+                MediaBotManager.get(this).appLog("Could not start the background service: " + t);
+            } catch (Throwable ignored) {
+            }
+            return false;
         }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        goForeground();
+        boolean fg = goForeground();
         MediaBotManager bm = MediaBotManager.get(this);
         try {
+            if (fg) {
+                bm.appLog("Background service is on");
+            }
             String action = intent != null ? intent.getAction() : null;
             if (ACTION_STOP_ALL.equals(action)) {
                 bm.stopAll();
                 stopSelf();
                 return START_NOT_STICKY;
+            }
+            if (intent == null) {
+                // Android restarted the service after closing the app: bring the bots back.
+                bm.appLog("Android restarted the background service");
+                bm.restoreRunning();
             }
         } catch (Throwable ignored) {
         }
@@ -177,8 +214,24 @@ public class MediaBotService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // Keep the service alive when the app card is removed from recent apps.
+        if (MediaBotManager.get(this).hasRunning()) {
+            goForeground();
+        }
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public void onDestroy() {
         alive = false;
+        try {
+            if (session != null) {
+                session.setActive(false);
+                session.release();
+            }
+        } catch (Throwable ignored) {
+        }
         try {
             if (wake != null && wake.isHeld()) {
                 wake.release();
@@ -227,6 +280,7 @@ public class MediaBotService extends Service {
                 .setOngoing(true)
                 .setShowWhen(false)
                 .setCategory(Notification.CATEGORY_SERVICE)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .addAction(new Notification.Action.Builder(
                         Icon.createWithResource(c, R.drawable.ic_set_music),
                         "Stop all", stop).build());

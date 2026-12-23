@@ -134,32 +134,50 @@
                 android:background="@color/wa_bg"
                 android:orientation="vertical">
 
-                <LinearLayout
+                <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="@color/wa_top"
-                    android:orientation="vertical"
                     android:paddingStart="16dp"
                     android:paddingTop="14dp"
                     android:paddingEnd="16dp"
-                    android:paddingBottom="12dp">
+                    android:paddingBottom="8dp"
+                    android:text="Direct Messages"
+                    android:textColor="@color/wa_text"
+                    android:textSize="26sp"
+                    android:textStyle="bold" />
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="Direct Messages"
-                        android:textColor="@color/wa_text"
-                        android:textSize="22sp"
-                        android:textStyle="bold" />
+                <EditText
+                    android:id="@+id/dmSearch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="14dp"
+                    android:layout_marginTop="2dp"
+                    android:layout_marginEnd="14dp"
+                    android:background="@drawable/bg_wa_search"
+                    android:drawableStart="@drawable/ic_search"
+                    android:drawablePadding="10dp"
+                    android:drawableTint="@color/wa_text_dim"
+                    android:hint="Search chats"
+                    android:imeOptions="actionSearch"
+                    android:inputType="text"
+                    android:paddingStart="14dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="10dp"
+                    android:singleLine="true"
+                    android:textColor="@color/wa_text"
+                    android:textColorHint="@color/wa_text_dim"
+                    android:textSize="14sp" />
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="TTCom chats through your monitors"
-                        android:textColor="@color/wa_text_dim"
-                        android:textSize="12sp" />
-                </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/dmFilterRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:paddingStart="14dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="6dp" />
 
                 <ScrollView
                     android:layout_width="match_parent"
@@ -171,7 +189,8 @@
                         android:id="@+id/dmUserList"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical" />
+                        android:orientation="vertical"
+                        android:paddingBottom="10dp" />
                 </ScrollView>
             </LinearLayout>
 
@@ -209,14 +228,12 @@
                         android:textColor="@color/wa_text"
                         android:textSize="30sp" />
 
-                    <TextView
+                    <ImageView
                         android:id="@+id/dmChatAvatar"
                         android:layout_width="38dp"
                         android:layout_height="38dp"
-                        android:gravity="center"
-                        android:textColor="#ffffff"
-                        android:textSize="16sp"
-                        android:textStyle="bold" />
+                        android:contentDescription="Profile picture"
+                        android:scaleType="fitCenter" />
 
                     <LinearLayout
                         android:layout_width="0dp"

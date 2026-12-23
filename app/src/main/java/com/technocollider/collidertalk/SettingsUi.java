@@ -1167,7 +1167,7 @@ public class SettingsUi {
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             blp.topMargin = dp(8);
-            TextView toggle = smallBtn(mm.isRunning(m.id) ? "Stop" : "Start",
+            TextView toggle = smallBtn(mm.isRunning(m.id) ? "\u25A0 Stop" : "\u25B6 Start",
                     R.drawable.bg_btn_accent, 0xFF000000, () -> {
                         if (mm.isRunning(m.id)) {
                             mm.stop(m.id);
@@ -1215,7 +1215,7 @@ public class SettingsUi {
                     e.getValue().setText(mm.state(e.getKey()));
                 }
                 for (Map.Entry<String, TextView> e : toggleViews.entrySet()) {
-                    e.getValue().setText(mm.isRunning(e.getKey()) ? "Stop" : "Start");
+                    e.getValue().setText(mm.isRunning(e.getKey()) ? "\u25A0 Stop" : "\u25B6 Start");
                 }
                 ui.postDelayed(this, 1000);
             }
@@ -1465,6 +1465,12 @@ public class SettingsUi {
                         if (bm.isRunning(p.id)) {
                             bm.stop(p.id);
                         } else {
+                            if (android.os.Build.VERSION.SDK_INT >= 33
+                                    && activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                activity.requestPermissions(new String[]{
+                                        android.Manifest.permission.POST_NOTIFICATIONS}, 9002);
+                            }
                             ServerProfile fresh = bm.profile(p.id);
                             bm.start(fresh != null ? fresh : p);
                         }
@@ -1505,7 +1511,21 @@ public class SettingsUi {
         }
         addButton(body, "+ Add Media Bot", R.drawable.bg_btn_accent, 0xFF000000,
                 this::addMediaBotPickSource);
-        addHint(body, "The bot logs in as \"ColliderTalk Media Bot\". The first start unpacks yt-dlp and ffmpeg in the background. Songs wait for them. A media bot keeps playing when you leave the app. A notification shows that the bot is on.");
+        addButton(body, "Allow Background (Battery Settings)", R.drawable.bg_btn_tertiary, TEXT, () -> {
+            try {
+                Intent i = new Intent(
+                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + activity.getPackageName()));
+                activity.startActivity(i);
+            } catch (Throwable t) {
+                try {
+                    activity.startActivity(new Intent(
+                            android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+        addHint(body, "The bot logs in as \"ColliderTalk Media Bot\" and keeps playing when you leave the app. A notification shows that the bot is on. If the bot stops by itself, tap Allow Background and set ColliderTalk to Unrestricted (or add it to Never sleeping apps). The first start unpacks yt-dlp and ffmpeg in the background. Songs wait for them.");
         tick = new Runnable() {
             @Override
             public void run() {

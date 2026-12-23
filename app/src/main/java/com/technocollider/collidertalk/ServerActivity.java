@@ -101,6 +101,7 @@ public class ServerActivity extends Activity implements
     private SettingsStore settings;
     private boolean autoMicDone = false;
     private boolean reconnecting = false;
+    private String serverLabel = "";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<Integer, User> users = new HashMap<>();
     private final Map<Integer, Channel> channels = new HashMap<>();
@@ -252,7 +253,8 @@ public class ServerActivity extends Activity implements
         privateInput = findViewById(R.id.privateInput);
         privateScroll = findViewById(R.id.privateScroll);
 
-        serverTitle.setText(TextUtils.isEmpty(serverName) ? host : serverName);
+        serverLabel = TextUtils.isEmpty(serverName) ? host : serverName;
+        serverTitle.setText(serverLabel);
         serverSub.setText(host + ":" + tcpPort);
 
         try {
@@ -343,6 +345,7 @@ public class ServerActivity extends Activity implements
             }
             ttclient = null;
         }
+        CallService.stop(this);
         if (ttsEngine != null) {
             try {
                 ttsEngine.stop();
@@ -355,6 +358,18 @@ public class ServerActivity extends Activity implements
             eventHandler.unregisterListener(this);
         }
         super.onDestroy();
+    }
+
+    /** TeamTalk X style: going back keeps the call on in the background. Use Leave to hang up. */
+    @Override
+    public void onBackPressed() {
+        if (loggedIn || voiceOn) {
+            Toast.makeText(this, "Call kept in the background. Tap Leave to hang up.",
+                    Toast.LENGTH_SHORT).show();
+            moveTaskToBack(true);
+        } else {
+            super.onBackPressed();
+        }
     }
 
     private static String nullToEmpty(String s) {
@@ -569,6 +584,7 @@ public class ServerActivity extends Activity implements
         }
         applyInputSettings();
         voiceOn = true;
+        CallService.setMicOn(this, true);
         updateMicButton();
         rebuildVoiceGrid();
     }
@@ -589,6 +605,7 @@ public class ServerActivity extends Activity implements
             }
         }
         voiceOn = false;
+        CallService.setMicOn(this, false);
         updateMicButton();
         if (voiceGrid != null) {
             rebuildVoiceGrid();
@@ -1148,6 +1165,8 @@ public class ServerActivity extends Activity implements
         int cmdid = ttclient.doLoginEx(nick, username, password, "ColliderTalk");
         if (cmdid < 0) {
             setStatus("Login could not start");
+        } else {
+            CallService.start(this, serverLabel);
         }
     }
 
@@ -1178,6 +1197,7 @@ public class ServerActivity extends Activity implements
     @Override
     public void onCmdMyselfLoggedIn(int myUserId, UserAccount account) {
         loggedIn = true;
+        CallService.update(this, serverLabel);
         appendChat("[status] Logged in");
         playSound("login", "login");
         speakEvent("Connected to server");
@@ -1197,6 +1217,7 @@ public class ServerActivity extends Activity implements
     @Override
     public void onCmdMyselfLoggedOut() {
         loggedIn = false;
+        CallService.stop(this);
         setStatus("Logged out");
         playSound("logout", "logout");
     }
