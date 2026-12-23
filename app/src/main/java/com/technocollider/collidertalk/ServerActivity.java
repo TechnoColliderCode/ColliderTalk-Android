@@ -938,16 +938,19 @@ public class ServerActivity extends Activity implements
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(32));
-        row.setPadding(dp(4 + depth * 18), dp(6), dp(8), dp(6));
+        row.setPadding(dp(2 + depth * 28), dp(4), dp(8), dp(4));
         row.setBackgroundResource(active ? R.drawable.bg_channel_active : R.drawable.bg_list_item);
         if (depth > 0) {
             TextView arrow = new TextView(this);
-            arrow.setLayoutParams(new LinearLayout.LayoutParams(dp(16), dp(24)));
+            arrow.setLayoutParams(new LinearLayout.LayoutParams(dp(28), dp(32)));
             arrow.setGravity(Gravity.CENTER);
-            arrow.setTextSize(11);
+            arrow.setTextSize(12);
             arrow.setTextColor(0xFF888888);
+            arrow.setBackgroundResource(R.drawable.bg_list_item);
             if (hasKids) {
                 arrow.setText(open ? "\u25BE" : "\u25B8");
+                arrow.setClickable(true);
+                arrow.setFocusable(true);
                 final int cid = c.nChannelID;
                 arrow.setOnClickListener(v -> {
                     if (!expandedChannels.remove(cid)) {
@@ -955,6 +958,8 @@ public class ServerActivity extends Activity implements
                     }
                     rebuildChannelList();
                 });
+            } else {
+                arrow.setClickable(false);
             }
             row.addView(arrow);
         }
@@ -997,7 +1002,7 @@ public class ServerActivity extends Activity implements
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(32));
-        row.setPadding(dp(4 + depth * 18), dp(4), dp(8), dp(4));
+        row.setPadding(dp(2 + depth * 28), dp(4), dp(6), dp(4));
         row.setBackgroundResource(R.drawable.bg_list_item);
 
         int sz = dp(20);
@@ -1039,9 +1044,65 @@ public class ServerActivity extends Activity implements
         row.addView(tv);
 
         if (!isMe) {
-            row.setOnClickListener(v -> openPrivateWith(u));
+            row.setOnClickListener(v -> showUserProperties(u));
+            ImageButton msg = new ImageButton(this);
+            int bs = dp(32);
+            msg.setLayoutParams(new LinearLayout.LayoutParams(bs, bs));
+            msg.setBackgroundResource(R.drawable.bg_list_item);
+            msg.setImageResource(R.drawable.ic_chat);
+            msg.setColorFilter(0xFF00D4AA);
+            msg.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            msg.setPadding(dp(7), dp(7), dp(7), dp(7));
+            msg.setContentDescription("Message " + raw);
+            msg.setOnClickListener(v -> openPrivateWith(u));
+            row.addView(msg);
         }
         channelList.addView(row);
+    }
+
+    /** User properties dialog, like TeamTalk Plus. */
+    private void showUserProperties(User u) {
+        if (u == null) {
+            return;
+        }
+        boolean isMe = ttclient != null && u.nUserID == ttclient.getMyUserID();
+        StringBuilder sb = new StringBuilder();
+        sb.append("Nickname: ")
+                .append(TextUtils.isEmpty(u.szNickname) ? "(none)" : u.szNickname)
+                .append("\nUsername: ")
+                .append(TextUtils.isEmpty(u.szUsername) ? "(none)" : u.szUsername)
+                .append("\nUser ID: ").append(u.nUserID);
+        String status = "Online";
+        int mode = u.nStatusMode & 0xFF;
+        if ((mode & STATUSMODE_AWAY) != 0) {
+            status = "Away";
+        } else if ((mode & STATUSMODE_BUSY) != 0) {
+            status = "Busy";
+        } else if ((mode & STATUSMODE_QUESTION) != 0) {
+            status = "Question";
+        }
+        sb.append("\nStatus: ").append(status);
+        if (!TextUtils.isEmpty(u.szStatusMsg)) {
+            sb.append("\nStatus message: ").append(u.szStatusMsg);
+        }
+        Channel ch = channels.get(u.nChannelID);
+        String channelName = ch != null ? ch.szName
+                : (u.nChannelID == 0 ? "None" : "#" + u.nChannelID);
+        sb.append("\nChannel: ").append(channelName);
+        if (!TextUtils.isEmpty(u.szClientName)) {
+            sb.append("\nClient: ").append(u.szClientName);
+        }
+        boolean talking = (u.uUserState & 1) != 0;
+        boolean muted = (u.uUserState & UserState.USERSTATE_MUTE_VOICE) != 0;
+        sb.append("\nMicrophone: ").append(talking ? "Talking" : (muted ? "Muted" : "On"));
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(displayName(u) + (isMe ? " (you)" : ""))
+                .setMessage(sb.toString())
+                .setPositiveButton("Close", null);
+        if (!isMe) {
+            b.setNeutralButton("Message", (d, w) -> openPrivateWith(u));
+        }
+        b.show();
     }
 
     private Bitmap memberAvatar(User u, String rawName, boolean isMe) {
