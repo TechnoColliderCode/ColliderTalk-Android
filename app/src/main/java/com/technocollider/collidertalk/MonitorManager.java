@@ -212,13 +212,13 @@ public class MonitorManager {
         }
         List<OnlineUser> out = new ArrayList<>();
         for (Mon mon : list) {
-            TeamTalkBase c = mon.client;
-            if (!mon.online || c == null) {
+            TeamTalkBase tt = mon.client;
+            if (!mon.online || tt == null) {
                 continue;
             }
             int myId;
             try {
-                myId = c.getMyUserID();
+                myId = tt.getMyUserID();
             } catch (Throwable t) {
                 continue;
             }
