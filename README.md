@@ -64,6 +64,14 @@ Camera, Record, Share Screen and Raise Hand buttons; encryption (TLS) UI for the
 main server screen; voice effects; file transfer and TT file import; media
 streaming tab; desktop view; DJ mode and Premium features of Parekoy.
 
+## Shared transport library
+
+The independent TeamTalk transport (Rust), the JNI bridge and the native speech
+DSP are in this repo under `native/`. The reusable Android library module and a
+small preview harness are in `ports/android`. See
+[ports/android/README.md](ports/android/README.md). The app in `app/` still uses
+the BearWare TeamTalk 5 Java SDK.
+
 ## Build the APK (free, in GitHub Actions)
 
 Each push to GitHub builds a debug APK. No Play Store account is needed.
