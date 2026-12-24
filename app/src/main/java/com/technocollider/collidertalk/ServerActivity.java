@@ -22,12 +22,14 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.GridLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -45,19 +47,23 @@ import java.util.Map;
 import java.util.Set;
 
 import dk.bearware.Channel;
+import dk.bearware.ChannelType;
 import dk.bearware.ClientErrorMsg;
 import dk.bearware.ClientFlag;
 import dk.bearware.SoundDeviceConstants;
 import dk.bearware.SoundDeviceEffects;
 import dk.bearware.SoundLevel;
 import dk.bearware.StreamType;
+import dk.bearware.Subscription;
 import dk.bearware.TeamTalk5;
 import dk.bearware.TeamTalkBase;
 import dk.bearware.TextMessage;
 import dk.bearware.TextMsgType;
 import dk.bearware.User;
 import dk.bearware.UserAccount;
+import dk.bearware.UserRight;
 import dk.bearware.UserState;
+import dk.bearware.UserType;
 import dk.bearware.events.ClientEventListener;
 import dk.bearware.events.TeamTalkEventHandler;
 
@@ -111,11 +117,14 @@ public class ServerActivity extends Activity implements
     private final Map<String, Map<Integer, String>> pfpParts = new HashMap<>();
     private final Set<Integer> expandedChannels = new HashSet<>();
     private final Map<String, Bitmap> channelAvatars = new HashMap<>();
+    private final Set<Integer> selectedForMove = new HashSet<>();
+    private final Map<Integer, Long> pfpSentAt = new HashMap<>();
+    private int myUserType = UserType.USERTYPE_NONE;
+    private int myUserRights = 0;
     private static final int[] MEMBER_AVATAR_COLORS = {
             0xFF5865F2, 0xFF3BA55D, 0xFFFAA81A, 0xFFED4245,
             0xFFEB459E, 0xFF00B0F4, 0xFF9B59B6, 0xFF1ABC9C
     };
-    private long lastPfpSent = 0;
     private TextToSpeech ttsEngine;
     private boolean ttsReady = false;
 
@@ -974,6 +983,10 @@ public class ServerActivity extends Activity implements
         tv.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(tv);
         row.setOnClickListener(v -> joinChannel(c));
+        row.setOnLongClickListener(v -> {
+            showChannelOptions(c);
+            return true;
+        });
         channelList.addView(row);
 
         if (!open) {
@@ -1043,6 +1056,10 @@ public class ServerActivity extends Activity implements
         tv.setLayoutParams(lp);
         row.addView(tv);
 
+        row.setOnLongClickListener(v -> {
+            showUserOptions(u);
+            return true;
+        });
         if (!isMe) {
             row.setOnClickListener(v -> showUserProperties(u));
             ImageButton msg = new ImageButton(this);
@@ -1071,7 +1088,9 @@ public class ServerActivity extends Activity implements
                 .append(TextUtils.isEmpty(u.szNickname) ? "(none)" : u.szNickname)
                 .append("\nUsername: ")
                 .append(TextUtils.isEmpty(u.szUsername) ? "(none)" : u.szUsername)
-                .append("\nUser ID: ").append(u.nUserID);
+                .append("\nUser ID: ").append(u.nUserID)
+                .append("\nIP Address: ")
+                .append(TextUtils.isEmpty(u.szIPAddress) ? "(none)" : u.szIPAddress);
         String status = "Online";
         int mode = u.nStatusMode & 0xFF;
         if ((mode & STATUSMODE_AWAY) != 0) {
@@ -1302,6 +1321,720 @@ public class ServerActivity extends Activity implements
         ttclient.doJoinChannelByID(channelId, "");
     }
 
+    // ---- Channel and user long-press options (ported from the Windows client) ----
+
+    private void noPermission() {
+        Toast.makeText(this, "You do not have permission for this action.",
+                Toast.LENGTH_SHORT).show();
+        appendChat("[error] You do not have permission for this action.");
+    }
+
+    private boolean canModifyChannel(int chId) {
+        if (myUserType == UserType.USERTYPE_ADMIN) {
+            return true;
+        }
+        if ((myUserRights & (UserRight.USERRIGHT_CREATE_TEMPORARY_CHANNEL
+                | UserRight.USERRIGHT_MODIFY_CHANNELS)) != 0) {
+            return true;
+        }
+        try {
+            int myId = ttclient == null ? 0 : ttclient.getMyUserID();
+            if (myId > 0 && chId > 0 && ttclient.isChannelOperator(myId, chId)) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private boolean canModerate(User u) {
+        if (myUserType == UserType.USERTYPE_ADMIN) {
+            return true;
+        }
+        if ((myUserRights & (UserRight.USERRIGHT_KICK_USERS
+                | UserRight.USERRIGHT_BAN_USERS)) != 0) {
+            return true;
+        }
+        try {
+            int myId = ttclient == null ? 0 : ttclient.getMyUserID();
+            int chId = u != null && u.nChannelID != 0 ? u.nChannelID : myChannelId;
+            if (myId > 0 && chId > 0 && ttclient.isChannelOperator(myId, chId)) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** Windows channel options menu: Join, New, Properties, Delete (and Move Here). */
+    private void showChannelOptions(Channel c) {
+        if (ttclient == null || c == null) {
+            return;
+        }
+        final List<String> items = new ArrayList<>();
+        items.add("Join Channel");
+        items.add("New Channel");
+        items.add("Channel Properties");
+        items.add("Delete Channel");
+        if (!selectedForMove.isEmpty()) {
+            items.add("Move Here");
+        }
+        final String[] arr = items.toArray(new String[0]);
+        new AlertDialog.Builder(this)
+                .setTitle(c.szName)
+                .setItems(arr, (d, which) -> {
+                    String choice = arr[which];
+                    if ("Join Channel".equals(choice)) {
+                        joinChannel(c);
+                    } else if ("New Channel".equals(choice)) {
+                        if (!canModifyChannel(c.nChannelID)) {
+                            noPermission();
+                            return;
+                        }
+                        promptNewChannel(c);
+                    } else if ("Channel Properties".equals(choice)) {
+                        if (!canModifyChannel(c.nChannelID)) {
+                            noPermission();
+                            return;
+                        }
+                        showChannelProperties(c.nChannelID);
+                    } else if ("Delete Channel".equals(choice)) {
+                        if (!canModifyChannel(c.nChannelID)) {
+                            noPermission();
+                            return;
+                        }
+                        confirmDeleteChannel(c);
+                    } else if ("Move Here".equals(choice)) {
+                        moveSelectedHere(c.nChannelID);
+                    }
+                })
+                .show();
+    }
+
+    private void promptNewChannel(Channel parent) {
+        final EditText input = new EditText(this);
+        input.setHint("Channel name");
+        new AlertDialog.Builder(this)
+                .setTitle("New Channel")
+                .setMessage("New channel under " + parent.szName + ".")
+                .setView(input)
+                .setPositiveButton("Create", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        return;
+                    }
+                    try {
+                        Channel ch = new Channel();
+                        ch.nParentID = parent.nChannelID;
+                        ch.szName = name;
+                        ttclient.doMakeChannel(ch);
+                        appendChat("[channels] Channel created.");
+                    } catch (Throwable t) {
+                        Toast.makeText(this, "Could not create the channel.",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showChannelProperties(int chId) {
+        Channel ch = new Channel();
+        try {
+            if (!ttclient.getChannel(chId, ch)) {
+                Toast.makeText(this, "Could not load channel properties.",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+        } catch (Throwable t) {
+            Toast.makeText(this, "Could not load channel properties.",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final boolean hadPassword = hasPassword(ch);
+        int pad = dp(16);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, pad);
+
+        final EditText nameEd = new EditText(this);
+        nameEd.setHint("Channel name");
+        nameEd.setText(ch.szName == null ? "" : ch.szName);
+        box.addView(nameEd);
+
+        final EditText topicEd = new EditText(this);
+        topicEd.setHint("Topic");
+        topicEd.setText(ch.szTopic == null ? "" : ch.szTopic);
+        box.addView(topicEd);
+
+        final EditText pwEd = new EditText(this);
+        pwEd.setHint("Leave blank to keep the current password");
+        pwEd.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(pwEd);
+
+        final CheckBox removePw = new CheckBox(this);
+        removePw.setText("Remove password");
+        removePw.setVisibility(hadPassword ? View.VISIBLE : View.GONE);
+        box.addView(removePw);
+
+        final EditText maxEd = new EditText(this);
+        maxEd.setHint("Maximum users (0 = no limit)");
+        maxEd.setInputType(InputType.TYPE_CLASS_NUMBER);
+        maxEd.setText(String.valueOf(ch.nMaxUsers));
+        box.addView(maxEd);
+
+        final CheckBox perm = new CheckBox(this);
+        perm.setText("Permanent Channel");
+        perm.setChecked((ch.uChannelType & ChannelType.CHANNEL_PERMANENT) != 0);
+        box.addView(perm);
+
+        scroll.addView(box);
+        new AlertDialog.Builder(this)
+                .setTitle("Channel Properties")
+                .setView(scroll)
+                .setPositiveButton("Save Changes", (d, w) -> {
+                    String name = nameEd.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        Toast.makeText(this, "Channel name is required.",
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    try {
+                        Channel cur = new Channel();
+                        if (!ttclient.getChannel(chId, cur)) {
+                            Toast.makeText(this, "Could not update channel properties.",
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        cur.szName = name;
+                        cur.szTopic = topicEd.getText().toString();
+                        int max = 0;
+                        try {
+                            max = Integer.parseInt(maxEd.getText().toString().trim());
+                        } catch (Exception ignored) {
+                        }
+                        cur.nMaxUsers = Math.max(0, max);
+                        if (removePw.isChecked()) {
+                            cur.szPassword = "";
+                            cur.bPassword = false;
+                        } else {
+                            String pw = pwEd.getText().toString();
+                            if (!pw.isEmpty()) {
+                                cur.szPassword = pw;
+                                cur.bPassword = true;
+                            }
+                        }
+                        if (perm.isChecked()) {
+                            cur.uChannelType |= ChannelType.CHANNEL_PERMANENT;
+                        } else {
+                            cur.uChannelType &= ~ChannelType.CHANNEL_PERMANENT;
+                        }
+                        ttclient.doUpdateChannel(cur);
+                        appendChat("[channels] Channel changes requested.");
+                    } catch (Throwable t) {
+                        Toast.makeText(this, "Could not update channel properties.",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmDeleteChannel(Channel c) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete Channel")
+                .setMessage("Delete channel \"" + c.szName + "\"?")
+                .setPositiveButton("Yes", (d, w) -> {
+                    try {
+                        ttclient.doRemoveChannel(c.nChannelID);
+                        appendChat("[channels] Channel deleted.");
+                    } catch (Throwable t) {
+                        appendChat("[error] Could not delete channel.");
+                    }
+                })
+                .setNegativeButton("No", null)
+                .show();
+    }
+
+    private void moveSelectedHere(int chId) {
+        int count = selectedForMove.size();
+        try {
+            for (int uid : new ArrayList<>(selectedForMove)) {
+                ttclient.doMoveUser(uid, chId);
+            }
+        } catch (Throwable ignored) {
+        }
+        selectedForMove.clear();
+        appendChat("[channels] Moved " + count + " user(s).");
+        rebuildAll();
+    }
+
+    /** Windows user options menu (right-click on a person). */
+    private void showUserOptions(User u) {
+        if (u == null || ttclient == null) {
+            return;
+        }
+        final boolean isMe = u.nUserID == ttclient.getMyUserID();
+        final List<String> items = new ArrayList<>();
+        if (!isMe) {
+            items.add(selectedForMove.contains(u.nUserID)
+                    ? "Select for Move  \u2713" : "Select for Move");
+        }
+        items.add("User Information");
+        items.add("Message");
+        items.add("Volume");
+        items.add("Mute");
+        if (!isMe) {
+            items.add("Subscriptions");
+            items.add("Transmission Control");
+            items.add("Kick");
+        }
+        final String[] arr = items.toArray(new String[0]);
+        new AlertDialog.Builder(this)
+                .setTitle(displayName(u))
+                .setItems(arr, (d, which) -> {
+                    String choice = arr[which];
+                    if (choice.startsWith("Select for Move")) {
+                        if (!selectedForMove.remove(u.nUserID)) {
+                            selectedForMove.add(u.nUserID);
+                        }
+                        appendChat(selectedForMove.contains(u.nUserID)
+                                ? "[move] " + displayName(u) + " selected for move"
+                                : "[move] " + displayName(u) + " removed from move selection");
+                        rebuildChannelList();
+                    } else if ("User Information".equals(choice)) {
+                        showUserProperties(u);
+                    } else if ("Message".equals(choice)) {
+                        if (!isMe) {
+                            openPrivateWith(u);
+                        }
+                    } else if ("Volume".equals(choice)) {
+                        showUserVolume(u, false);
+                    } else if ("Mute".equals(choice)) {
+                        showUserMuteMenu(u, isMe);
+                    } else if ("Subscriptions".equals(choice)) {
+                        if (!isMe) {
+                            showUserSubscriptions(u);
+                        }
+                    } else if ("Transmission Control".equals(choice)) {
+                        if (!isMe) {
+                            showTransmissionControl(u);
+                        }
+                    } else if ("Kick".equals(choice)) {
+                        if (!isMe) {
+                            showUserKickMenu(u);
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private void showUserMuteMenu(User u, boolean isMe) {
+        final boolean voiceMuted = isMe
+                ? (u.uUserState & UserState.USERSTATE_MUTE_VOICE) != 0
+                : settings.isVoiceMuted(host, tcpPort, u.szUsername);
+        final boolean mediaMuted = isMe
+                ? (u.uUserState & UserState.USERSTATE_MUTE_MEDIAFILE) != 0
+                : settings.isMediaMuted(host, tcpPort, u.szUsername);
+        String[] labels = {
+                (voiceMuted ? "\u2713 " : "") + "Mute Voice",
+                (mediaMuted ? "\u2713 " : "") + "Mute Media File"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Mute \u2014 " + displayName(u))
+                .setItems(labels, (d, which) -> {
+                    try {
+                        if (which == 0) {
+                            boolean muted = !voiceMuted;
+                            ttclient.setUserMute(u.nUserID, StreamType.STREAMTYPE_VOICE, muted);
+                            settings.setVoiceMuted(host, tcpPort, u.szUsername, muted);
+                            appendChat(muted ? "[audio] Voice muted for " + displayName(u)
+                                    : "[audio] Voice unmuted for " + displayName(u));
+                        } else {
+                            boolean muted = !mediaMuted;
+                            ttclient.setUserMute(u.nUserID,
+                                    StreamType.STREAMTYPE_MEDIAFILE_AUDIO, muted);
+                            settings.setMediaMuted(host, tcpPort, u.szUsername, muted);
+                            appendChat(muted ? "[audio] Media file muted for " + displayName(u)
+                                    : "[audio] Media file unmuted for " + displayName(u));
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    rebuildAll();
+                })
+                .show();
+    }
+
+    private static int volumePercent(int raw) {
+        try {
+            if (raw <= 0) {
+                return 0;
+            }
+            double pct = Math.log((raw + 50) / 82.832) / 0.0508 + 0.5;
+            return Math.max(0, Math.min(100, (int) pct));
+        } catch (Throwable t) {
+            return 50;
+        }
+    }
+
+    private static int volumeRaw(int pct) {
+        try {
+            double p = Math.max(0, Math.min(100, pct));
+            if (p <= 0) {
+                return 0;
+            }
+            int raw = (int) (82.832 * Math.exp(0.0508 * p) - 50);
+            return Math.max(0, Math.min(SoundLevel.SOUND_VOLUME_MAX, raw));
+        } catch (Throwable t) {
+            return SoundLevel.SOUND_VOLUME_DEFAULT;
+        }
+    }
+
+    /** Windows Volume dialog: voice and media volume, stereo mute, Default/OK/Cancel. */
+    private void showUserVolume(User u, boolean defaults) {
+        User fresh = u;
+        try {
+            User live = new User();
+            if (ttclient.getUser(u.nUserID, live)) {
+                fresh = live;
+            }
+        } catch (Throwable ignored) {
+        }
+        final int uid = u.nUserID;
+        int pad = dp(16);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, pad);
+
+        final int defPct = volumePercent(SoundLevel.SOUND_VOLUME_DEFAULT);
+        int voicePct = defaults ? defPct : volumePercent(fresh.nVolumeVoice);
+        int mediaPct = defaults ? defPct : volumePercent(fresh.nVolumeMediaFile);
+        boolean voiceL = !defaults && fresh.stereoPlaybackVoice != null
+                && fresh.stereoPlaybackVoice.length > 0 && !fresh.stereoPlaybackVoice[0];
+        boolean voiceR = !defaults && fresh.stereoPlaybackVoice != null
+                && fresh.stereoPlaybackVoice.length > 1 && !fresh.stereoPlaybackVoice[1];
+        boolean mediaL = !defaults && fresh.stereoPlaybackMediaFile != null
+                && fresh.stereoPlaybackMediaFile.length > 0 && !fresh.stereoPlaybackMediaFile[0];
+        boolean mediaR = !defaults && fresh.stereoPlaybackMediaFile != null
+                && fresh.stereoPlaybackMediaFile.length > 1 && !fresh.stereoPlaybackMediaFile[1];
+
+        TextView voiceTitle = new TextView(this);
+        voiceTitle.setText("Voice Volume Settings");
+        voiceTitle.setTextColor(0xFF00D4AA);
+        voiceTitle.setTypeface(null, Typeface.BOLD);
+        box.addView(voiceTitle);
+
+        final TextView voiceLabel = new TextView(this);
+        voiceLabel.setText(voicePct + "%");
+        final SeekBar voiceSeek = new SeekBar(this);
+        voiceSeek.setMax(100);
+        voiceSeek.setProgress(voicePct);
+        voiceSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                voiceLabel.setText(progress + "%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) { }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { }
+        });
+        box.addView(voiceSeek);
+        box.addView(voiceLabel);
+        final CheckBox voiceMl = new CheckBox(this);
+        voiceMl.setText("Mute left");
+        voiceMl.setChecked(voiceL);
+        box.addView(voiceMl);
+        final CheckBox voiceMr = new CheckBox(this);
+        voiceMr.setText("Mute right");
+        voiceMr.setChecked(voiceR);
+        box.addView(voiceMr);
+
+        TextView mediaTitle = new TextView(this);
+        mediaTitle.setText("Media File Volume Settings");
+        mediaTitle.setTextColor(0xFF00D4AA);
+        mediaTitle.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(12);
+        box.addView(mediaTitle, tlp);
+
+        final TextView mediaLabel = new TextView(this);
+        mediaLabel.setText(mediaPct + "%");
+        final SeekBar mediaSeek = new SeekBar(this);
+        mediaSeek.setMax(100);
+        mediaSeek.setProgress(mediaPct);
+        mediaSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                mediaLabel.setText(progress + "%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) { }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { }
+        });
+        box.addView(mediaSeek);
+        box.addView(mediaLabel);
+        final CheckBox mediaMl = new CheckBox(this);
+        mediaMl.setText("Mute left");
+        mediaMl.setChecked(mediaL);
+        box.addView(mediaMl);
+        final CheckBox mediaMr = new CheckBox(this);
+        mediaMr.setText("Mute right");
+        mediaMr.setChecked(mediaR);
+        box.addView(mediaMr);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        new AlertDialog.Builder(this)
+                .setTitle("Volume \u2014 " + displayName(u))
+                .setView(scroll)
+                .setPositiveButton("OK", (d, w) -> {
+                    try {
+                        ttclient.setUserVolume(uid, StreamType.STREAMTYPE_VOICE,
+                                volumeRaw(voiceSeek.getProgress()));
+                        ttclient.setUserVolume(uid, StreamType.STREAMTYPE_MEDIAFILE_AUDIO,
+                                volumeRaw(mediaSeek.getProgress()));
+                        ttclient.setUserStereo(uid, StreamType.STREAMTYPE_VOICE,
+                                !voiceMl.isChecked(), !voiceMr.isChecked());
+                        ttclient.setUserStereo(uid, StreamType.STREAMTYPE_MEDIAFILE_AUDIO,
+                                !mediaMl.isChecked(), !mediaMr.isChecked());
+                    } catch (Throwable ignored) {
+                    }
+                })
+                .setNeutralButton("Default", (d, w) -> showUserVolume(u, true))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static final int[] SUBSCRIPTION_BITS = {
+            Subscription.SUBSCRIBE_USER_MSG, Subscription.SUBSCRIBE_CHANNEL_MSG,
+            Subscription.SUBSCRIBE_BROADCAST_MSG, Subscription.SUBSCRIBE_VOICE,
+            Subscription.SUBSCRIBE_VIDEOCAPTURE, Subscription.SUBSCRIBE_DESKTOP,
+            Subscription.SUBSCRIBE_MEDIAFILE
+    };
+    private static final String[] SUBSCRIPTION_NAMES = {
+            "User Messages", "Channel Messages", "Broadcast Messages", "Voice",
+            "Video Webcam", "Desktop Streams", "Media Files"
+    };
+
+    private void showUserSubscriptions(User u) {
+        final int oldMask = settings.userSubscriptionMask(host, tcpPort, u.szUsername);
+        final boolean[] checked = new boolean[SUBSCRIPTION_BITS.length];
+        for (int i = 0; i < SUBSCRIPTION_BITS.length; i++) {
+            checked[i] = (oldMask & SUBSCRIPTION_BITS[i]) != 0;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Subscriptions \u2014 " + displayName(u))
+                .setMultiChoiceItems(SUBSCRIPTION_NAMES, checked,
+                        (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("OK", (d, w) -> {
+                    int newMask = oldMask & ~SettingsStore.SUBSCRIBE_ALL;
+                    for (int i = 0; i < SUBSCRIPTION_BITS.length; i++) {
+                        if (checked[i]) {
+                            newMask |= SUBSCRIPTION_BITS[i];
+                        }
+                    }
+                    // Keep the receive bits not shown in the menu.
+                    newMask |= oldMask & (Subscription.SUBSCRIBE_CUSTOM_MSG
+                            | Subscription.SUBSCRIBE_DESKTOPINPUT);
+                    settings.setUserSubscriptionMask(host, tcpPort, u.szUsername,
+                            newMask | 0);
+                    for (int i = 0; i < SUBSCRIPTION_BITS.length; i++) {
+                        boolean was = (oldMask & SUBSCRIPTION_BITS[i]) != 0;
+                        if (checked[i] != was) {
+                            try {
+                                if (checked[i]) {
+                                    ttclient.doSubscribe(u.nUserID, SUBSCRIPTION_BITS[i]);
+                                } else {
+                                    ttclient.doUnsubscribe(u.nUserID, SUBSCRIPTION_BITS[i]);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                    appendChat("[subs] Subscriptions updated for " + displayName(u));
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void applyUserSubscriptions(User u) {
+        if (ttclient == null || u == null) {
+            return;
+        }
+        try {
+            if (u.nUserID == ttclient.getMyUserID()) {
+                return;
+            }
+            int mask = settings.userSubscriptionMask(host, tcpPort, u.szUsername);
+            int disabled = SettingsStore.SUBSCRIBE_ALL & ~mask;
+            if (disabled != 0) {
+                ttclient.doUnsubscribe(u.nUserID, disabled);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean isUserTransmitAllowed(Channel c, int uid, int streamType) {
+        boolean classroom = (c.uChannelType & ChannelType.CHANNEL_CLASSROOM) != 0;
+        int n = c.transmitUsers.length;
+        for (int i = 0; i < n; i++) {
+            if (c.transmitUsers[i][0] == uid
+                    && (c.transmitUsers[i][1] & streamType) == streamType) {
+                return classroom;
+            }
+        }
+        return !classroom;
+    }
+
+    private static void setUserTransmitAllowed(Channel c, int uid, int streamType, boolean allow) {
+        int n = c.transmitUsers.length;
+        boolean classroom = (c.uChannelType & ChannelType.CHANNEL_CLASSROOM) != 0;
+        boolean clear = classroom ? !allow : allow;
+        if (clear) {
+            for (int i = 0; i < n; i++) {
+                if (c.transmitUsers[i][0] == uid) {
+                    int newMask = c.transmitUsers[i][1] & ~streamType;
+                    c.transmitUsers[i][1] = newMask;
+                    if (newMask == 0) {
+                        for (int j = i; j < n - 1; j++) {
+                            c.transmitUsers[j][0] = c.transmitUsers[j + 1][0];
+                            c.transmitUsers[j][1] = c.transmitUsers[j + 1][1];
+                        }
+                        c.transmitUsers[n - 1][0] = 0;
+                        c.transmitUsers[n - 1][1] = 0;
+                    }
+                    break;
+                }
+            }
+        } else {
+            boolean found = false;
+            int free = -1;
+            for (int i = 0; i < n; i++) {
+                if (c.transmitUsers[i][0] == uid) {
+                    c.transmitUsers[i][1] |= streamType;
+                    found = true;
+                    break;
+                }
+                if (c.transmitUsers[i][0] == 0 && free < 0) {
+                    free = i;
+                }
+            }
+            if (!found && free >= 0) {
+                c.transmitUsers[free][0] = uid;
+                c.transmitUsers[free][1] = streamType;
+            }
+        }
+    }
+
+    /** Windows Transmission Control: allow or block a user's streams in one channel. */
+    private void showTransmissionControl(User u) {
+        final int chId = u.nChannelID != 0 ? u.nChannelID : myChannelId;
+        Channel ch = channels.get(chId);
+        if (ch == null) {
+            try {
+                Channel live = new Channel();
+                if (ttclient.getChannel(chId, live)) {
+                    ch = live;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (ch == null) {
+            Toast.makeText(this, "Could not load the channel.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int[] streams = {
+                StreamType.STREAMTYPE_VOICE, StreamType.STREAMTYPE_VIDEOCAPTURE,
+                StreamType.STREAMTYPE_DESKTOP, StreamType.STREAMTYPE_MEDIAFILE,
+                StreamType.STREAMTYPE_CHANNELMSG
+        };
+        final String[] names = {
+                "Allow Voice", "Allow Video", "Allow Desktop",
+                "Allow Media Files", "Allow Channel Text Messages"
+        };
+        final boolean[] original = new boolean[streams.length];
+        final boolean[] checked = new boolean[streams.length];
+        for (int i = 0; i < streams.length; i++) {
+            original[i] = isUserTransmitAllowed(ch, u.nUserID, streams[i]);
+            checked[i] = original[i];
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Transmission Control")
+                .setMessage("Allow " + displayName(u) + " to transmit in "
+                        + (ch.szName == null ? "this channel" : ch.szName) + ".")
+                .setMultiChoiceItems(names, checked,
+                        (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("Save Changes", (d, w) -> {
+                    try {
+                        Channel fresh = new Channel();
+                        if (!ttclient.getChannel(chId, fresh)) {
+                            Toast.makeText(this, "Could not load the channel.",
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        int changed = 0;
+                        for (int i = 0; i < streams.length; i++) {
+                            if (checked[i] != original[i]) {
+                                setUserTransmitAllowed(fresh, u.nUserID, streams[i], checked[i]);
+                                changed++;
+                            }
+                        }
+                        if (changed > 0) {
+                            ttclient.doUpdateChannel(fresh);
+                            appendChat("[channels] Transmission changes requested for "
+                                    + displayName(u) + ".");
+                        } else {
+                            appendChat("[channels] No transmission changes.");
+                        }
+                    } catch (Throwable t) {
+                        Toast.makeText(this, "Could not change transmission control.",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Windows Kick menu: channel/server, with or without a ban. */
+    private void showUserKickMenu(User u) {
+        final boolean allowed = canModerate(u);
+        String[] items = {
+                "Kick From Channel", "Kick and Ban From Channel",
+                "Kick From Server", "Kick and Ban From Server"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Kick \u2014 " + displayName(u))
+                .setItems(items, (d, which) -> {
+                    if (!allowed) {
+                        noPermission();
+                        return;
+                    }
+                    int chId = u.nChannelID != 0 ? u.nChannelID : myChannelId;
+                    String name = displayName(u);
+                    try {
+                        if (which == 0) {
+                            ttclient.doKickUser(u.nUserID, chId);
+                            appendChat("[mod] Kicked " + name + " from channel.");
+                        } else if (which == 1) {
+                            ttclient.doBanUser(u.nUserID, chId);
+                            ttclient.doKickUser(u.nUserID, chId);
+                            appendChat("[mod] Kicked and banned " + name + " from channel.");
+                        } else if (which == 2) {
+                            ttclient.doKickUser(u.nUserID, 0);
+                            appendChat("[mod] Kicked " + name + " from server.");
+                        } else {
+                            ttclient.doBanUser(u.nUserID, 0);
+                            ttclient.doKickUser(u.nUserID, 0);
+                            appendChat("[mod] Kicked and banned " + name + " from server.");
+                        }
+                    } catch (Throwable t) {
+                        Toast.makeText(this, "Kick failed.", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .show();
+    }
+
     // ---- Profile picture sharing (ColliderTalk protocol: "CTPFP|" custom messages) ----
 
     private boolean isColliderTalkClient(User u) {
@@ -1323,15 +2056,31 @@ public class ServerActivity extends Activity implements
         }
     }
 
+    /** Sends my profile picture to every other ColliderTalk user on the server. */
     private void sendProfilePicture(boolean force) {
         if (ttclient == null || !loggedIn || !settings.shareProfilePicture) {
             return;
         }
-        long now = System.currentTimeMillis();
-        if (!force && now - lastPfpSent < 5000) {
+        int myId = ttclient.getMyUserID();
+        List<User> targets = new ArrayList<>(users.values());
+        for (User u : targets) {
+            if (u.nUserID != myId && isColliderTalkClient(u)) {
+                sendProfilePictureTo(u, force);
+            }
+        }
+    }
+
+    /** Sends my profile picture to one ColliderTalk user, like the Windows client. */
+    private void sendProfilePictureTo(User target, boolean force) {
+        if (ttclient == null || !loggedIn || !settings.shareProfilePicture || target == null) {
             return;
         }
-        lastPfpSent = now;
+        long now = System.currentTimeMillis();
+        Long last = pfpSentAt.get(target.nUserID);
+        if (!force && last != null && now - last < 5000) {
+            return;
+        }
+        pfpSentAt.put(target.nUserID, now);
         try {
             File f = Avatars.profileFile(this);
             if (!f.isFile()) {
@@ -1348,20 +2097,14 @@ public class ServerActivity extends Activity implements
             String b64 = Base64.encodeToString(data, Base64.NO_WRAP);
             String digest = md5Hex(data).substring(0, 8);
             int total = Math.max(1, (b64.length() + PFP_CHUNK - 1) / PFP_CHUNK);
-            int myId = ttclient.getMyUserID();
-            for (User u : users.values()) {
-                if (u.nUserID == myId || !isColliderTalkClient(u)) {
-                    continue;
-                }
-                for (int i = 0; i < total; i++) {
-                    String chunk = b64.substring(i * PFP_CHUNK,
-                            Math.min(b64.length(), (i + 1) * PFP_CHUNK));
-                    TextMessage m = new TextMessage();
-                    m.nMsgType = TextMsgType.MSGTYPE_CUSTOM;
-                    m.nToUserID = u.nUserID;
-                    m.szMessage = PFP_PREFIX + digest + "|" + (i + 1) + "/" + total + "|" + chunk;
-                    ttclient.doTextMessage(m);
-                }
+            for (int i = 0; i < total; i++) {
+                String chunk = b64.substring(i * PFP_CHUNK,
+                        Math.min(b64.length(), (i + 1) * PFP_CHUNK));
+                TextMessage m = new TextMessage();
+                m.nMsgType = TextMsgType.MSGTYPE_CUSTOM;
+                m.nToUserID = target.nUserID;
+                m.szMessage = PFP_PREFIX + digest + "|" + (i + 1) + "/" + total + "|" + chunk;
+                ttclient.doTextMessage(m);
             }
         } catch (Throwable ignored) {
         }
@@ -1456,6 +2199,10 @@ public class ServerActivity extends Activity implements
     @Override
     public void onCmdMyselfLoggedIn(int myUserId, UserAccount account) {
         loggedIn = true;
+        if (account != null) {
+            myUserType = account.uUserType;
+            myUserRights = account.uUserRights;
+        }
         CallService.update(this, serverLabel);
         appendChat("[status] Logged in");
         playSound("login", "login");
@@ -1465,7 +2212,7 @@ public class ServerActivity extends Activity implements
                     settings.statusMessage == null ? "" : settings.statusMessage);
         } catch (Throwable ignored) {
         }
-        sendProfilePicture(false);
+        sendProfilePicture(true);
         if (settings.autoJoinChannel) {
             joinConfiguredChannel();
         } else {
@@ -1485,8 +2232,10 @@ public class ServerActivity extends Activity implements
     public void onCmdUserLoggedIn(User user) {
         users.put(user.nUserID, user);
         applyUserMutes();
-        if (loggedIn && user.nUserID != ttclient.getMyUserID()) {
-            sendProfilePicture(false);
+        applyUserSubscriptions(user);
+        if (loggedIn && user.nUserID != ttclient.getMyUserID()
+                && isColliderTalkClient(user)) {
+            sendProfilePictureTo(user, true);
         }
         rebuildAll();
     }
@@ -1534,12 +2283,14 @@ public class ServerActivity extends Activity implements
             Channel c = channels.get(myChannelId);
             String chName = c != null ? c.szName : ("#" + myChannelId);
             appendChat("[status] Joined channel " + chName);
+            // Windows sends the avatar again when you enter a channel.
+            sendProfilePicture(true);
         } else if (myChannelId != 0 && user.nChannelID == myChannelId) {
             appendChat("[status] " + displayName(user) + " joined the channel");
             playSound("join_channel", "user_joined");
             speakEvent(displayName(user) + " joined the channel");
             if (isColliderTalkClient(user)) {
-                sendProfilePicture(true);
+                sendProfilePictureTo(user, true);
             }
         }
         applyUserMutes();

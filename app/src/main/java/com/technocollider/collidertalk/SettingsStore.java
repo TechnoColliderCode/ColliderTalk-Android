@@ -103,6 +103,12 @@ public class SettingsStore {
     public final Map<String, Boolean> mutedVoice = new HashMap<>();
     public final Map<String, Boolean> mutedMedia = new HashMap<>();
 
+    /** All TeamTalk receive subscription bits (same as Windows SUBSCRIBE_ALL). */
+    public static final int SUBSCRIBE_ALL = 0x1FF;
+
+    /** Per-user subscription mask: "host:port::username" to Subscription bits. */
+    public final Map<String, Integer> userSubscriptions = new HashMap<>();
+
     private static final String PREFS = "collidertalk_settings";
     private static final String KEY = "settings";
     private final SharedPreferences prefs;
@@ -254,6 +260,14 @@ public class SettingsStore {
             o.put("user_audio", ua);
         } catch (Exception ignored) {
         }
+        try {
+            JSONObject us = new JSONObject();
+            for (Map.Entry<String, Integer> e : userSubscriptions.entrySet()) {
+                us.put(e.getKey(), e.getValue());
+            }
+            o.put("user_subscriptions", us);
+        } catch (Exception ignored) {
+        }
         prefs.edit().putString(KEY, o.toString()).apply();
     }
 
@@ -369,6 +383,16 @@ public class SettingsStore {
                 }
             }
         }
+
+        JSONObject us = o.optJSONObject("user_subscriptions");
+        if (us != null) {
+            Iterator<String> it = us.keys();
+            while (it.hasNext()) {
+                String orig = it.next();
+                userSubscriptions.put(orig.toLowerCase(Locale.ROOT),
+                        us.optInt(orig, SUBSCRIBE_ALL) & SUBSCRIBE_ALL);
+            }
+        }
     }
 
     private static boolean isKnownEffect(String fx) {
@@ -394,6 +418,43 @@ public class SettingsStore {
 
     public boolean isMediaMuted(String host, int port, String username) {
         return Boolean.TRUE.equals(mutedMedia.get(userKey(host, port, username)));
+    }
+
+    public void setVoiceMuted(String host, int port, String username, boolean muted) {
+        String k = userKey(host, port, username);
+        if (muted) {
+            mutedVoice.put(k, true);
+        } else {
+            mutedVoice.remove(k);
+        }
+        save();
+    }
+
+    public void setMediaMuted(String host, int port, String username, boolean muted) {
+        String k = userKey(host, port, username);
+        if (muted) {
+            mutedMedia.put(k, true);
+        } else {
+            mutedMedia.remove(k);
+        }
+        save();
+    }
+
+    /** Enabled subscription bits for a user; defaults to everything like Windows. */
+    public int userSubscriptionMask(String host, int port, String username) {
+        Integer m = userSubscriptions.get(userKey(host, port, username));
+        return m == null ? SUBSCRIBE_ALL : (m & SUBSCRIBE_ALL);
+    }
+
+    public void setUserSubscriptionMask(String host, int port, String username, int mask) {
+        String k = userKey(host, port, username);
+        mask &= SUBSCRIBE_ALL;
+        if (mask == SUBSCRIBE_ALL) {
+            userSubscriptions.remove(k);
+        } else {
+            userSubscriptions.put(k, mask);
+        }
+        save();
     }
 
     private static int clampInt(int v, int min, int max) {
