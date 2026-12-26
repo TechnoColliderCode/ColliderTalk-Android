@@ -60,9 +60,6 @@ The server screen still uses the ColliderTalk dark theme from Windows:
 
 ## Not in this build yet
 
-- Camera send: TeamTalk SDK 5.23a has no Android camera capture. The camera button
-  shows a note about this. Camera send works when the app is built with a newer
-  TeamTalk SDK that lists real cameras.
 - Record button; encryption (TLS) UI for the main server screen; voice effects;
   TT file import; desktop view; DJ mode and Premium features of Parekoy.
 
@@ -83,8 +80,9 @@ Each push to GitHub builds a debug APK. No Play Store account is needed.
 3. Click the latest **Build APK** run.
 4. Download the artifact **ColliderTalk-debug-apk**. Unzip it to get `app-debug.apk`.
 
-The workflow downloads the TeamTalk SDK from bearware.dk. The SDK files are not
-stored in this repo.
+The workflow builds the TeamTalk SDK for Android from TeamTalk 5 source (with
+Android camera capture). The first run takes about one hour. Later runs reuse
+the cached SDK files. The SDK files are not stored in this repo.
 
 ### Optional: TeamTalk SDK license
 

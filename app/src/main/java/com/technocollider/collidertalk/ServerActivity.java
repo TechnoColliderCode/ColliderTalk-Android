@@ -1276,16 +1276,12 @@ public class ServerActivity extends Activity implements
 
     // ---- Camera transmission (SDK video capture, like TeamTalk Android) ----
 
-    /**
-     * TeamTalk SDK 5.23a has no Android camera capture. Only the virtual device (RGB32)
-     * is listed, so the camera cannot start. A newer SDK lists real cameras (I420).
-     */
+    /** Shows a note if the TeamTalk library lists no real camera (I420 device). */
     private void showCameraUnsupported() {
         new AlertDialog.Builder(this)
                 .setTitle("Camera video")
-                .setMessage("Camera video cannot be sent from Android with the TeamTalk library "
-                        + "in this build. TeamTalk adds Android camera support in its next library "
-                        + "version. Use Share Screen to show your phone screen for now.")
+                .setMessage("No usable camera was found on this phone. "
+                        + "Use Share Screen to show your phone screen for now.")
                 .setPositiveButton("OK", null)
                 .show();
     }
@@ -1313,22 +1309,39 @@ public class ServerActivity extends Activity implements
         startCamera();
     }
 
-    /** Returns a camera device that gives real video frames (I420), or null. */
+    /**
+     * Returns a camera device that gives real video frames (I420), or null.
+     * The front camera is used first, like TeamTalk Android does.
+     */
     private VideoCaptureDevice firstRealCameraDevice() {
         try {
             Vector<VideoCaptureDevice> devs = new Vector<>();
             TeamTalkBase.getVideoCaptureDevices(devs);
             if (devs != null) {
+                VideoCaptureDevice first = null;
                 for (VideoCaptureDevice d : devs) {
                     if (d == null || d.videoFormats == null) {
                         continue;
                     }
+                    boolean real = false;
                     for (VideoFormat f : d.videoFormats) {
                         if (f != null && f.picFourCC == FourCC.FOURCC_I420) {
-                            return d;
+                            real = true;
+                            break;
                         }
                     }
+                    if (!real) {
+                        continue;
+                    }
+                    String name = d.szDeviceName == null ? "" : d.szDeviceName.toLowerCase();
+                    if (name.contains("front") || name.contains("selfie")) {
+                        return d;
+                    }
+                    if (first == null) {
+                        first = d;
+                    }
                 }
+                return first;
             }
         } catch (Throwable ignored) {
         }
@@ -1346,22 +1359,28 @@ public class ServerActivity extends Activity implements
                 return;
             }
             VideoFormat fmt = pickVideoFormat(dev);
+            // Android needs the camera service type before the camera opens.
+            CallService.setCameraOn(this, true);
             if (!ttclient.initVideoCaptureDevice(dev.szDeviceID, fmt)) {
+                CallService.setCameraOn(this, false);
                 Toast.makeText(this, "Camera could not start.", Toast.LENGTH_LONG).show();
                 return;
             }
             VideoCodec codec = new VideoCodec();
             codec.nCodec = dk.bearware.Codec.WEBM_VP8_CODEC;
+            if (codec.webm_vp8 != null) {
+                codec.webm_vp8.nRcTargetBitrate = 500000;
+            }
             if (!ttclient.startVideoCaptureTransmission(codec)) {
                 try {
                     ttclient.closeVideoCaptureDevice();
                 } catch (Throwable ignored) {
                 }
+                CallService.setCameraOn(this, false);
                 Toast.makeText(this, "Camera send could not start.", Toast.LENGTH_LONG).show();
                 return;
             }
             cameraOn = true;
-            CallService.setCameraOn(this, true);
             appendChat("[camera] Camera is on");
             updateCallButtons();
             rebuildMediaPage();
