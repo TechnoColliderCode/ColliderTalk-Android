@@ -22,14 +22,14 @@ jobs:
             app/libs/TeamTalk5.jar
             app/src/main/jniLibs/arm64-v8a/libTeamTalk5-jni.so
             app/src/main/jniLibs/x86_64/libTeamTalk5-jni.so
-          key: teamtalk-sdk-android-camera-cc0b89c-v1
+          key: teamtalk-sdk-android-camera-0c052d3-v2
 
       - name: Check out TeamTalk 5 source (camera support)
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with:
           repository: BearWare/TeamTalk5
-          ref: cc0b89cb4733f7e80e3b35c5a5e17e5808f202c3
+          ref: 0c052d3e30a63c1bdad4f717d152e54d38b47d02
           path: TeamTalk5
           fetch-depth: 1
 

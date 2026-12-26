@@ -67,6 +67,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.Vector;
 
+import dk.bearware.AudioBlock;
 import dk.bearware.AudioPreprocessor;
 import dk.bearware.AudioPreprocessorType;
 import dk.bearware.BitmapFormat;
@@ -189,7 +190,11 @@ public class ServerActivity extends Activity implements
     private ImageButton deafenButton;
     private ImageButton cameraButton;
     private ImageButton screenButton;
+    private ImageButton voiceFxButton;
     private ImageButton handButton;
+    private VoiceFxMic voiceFxMic;
+    private final Object voiceFxLock = new Object();
+    private long voiceBlockIndex = 0;
     private TextView handStatus;
     private TextView chatModeChannel;
     private TextView chatModeGlobal;
@@ -407,6 +412,7 @@ public class ServerActivity extends Activity implements
         deafenButton = findViewById(R.id.deafenButton);
         cameraButton = findViewById(R.id.cameraButton);
         screenButton = findViewById(R.id.screenButton);
+        voiceFxButton = findViewById(R.id.voiceFxButton);
         handButton = findViewById(R.id.handButton);
         handStatus = findViewById(R.id.handStatus);
         chatModeChannel = findViewById(R.id.chatModeChannel);
@@ -523,6 +529,7 @@ public class ServerActivity extends Activity implements
         deafenButton.setOnClickListener(v -> toggleDeafen());
         cameraButton.setOnClickListener(v -> toggleCamera());
         screenButton.setOnClickListener(v -> toggleScreenShare());
+        voiceFxButton.setOnClickListener(v -> showVoiceEffectDialog());
         handButton.setOnClickListener(v -> toggleHand());
         filesUpload.setOnClickListener(v -> pickUploadFile());
         filesSearch.addTextChangedListener(new android.text.TextWatcher() {
@@ -1189,6 +1196,13 @@ public class ServerActivity extends Activity implements
         }
         ttclient.setSoundOutputMute(false);
         applyAudioProcessing();
+        String fx = settings.voiceEffect == null ? VoiceFx.NORMAL : settings.voiceEffect;
+        if (!VoiceFx.isNormal(fx)) {
+            if (startVoiceEffects(fx)) {
+                return;
+            }
+            appendChat("[voice] Voice effect could not start. Using normal voice.");
+        }
         if ((ttclient.getFlags() & ClientFlag.CLIENT_SNDINPUT_READY) == 0
                 && !ttclient.initSoundInputDevice(inputDeviceId())) {
             appendChat("[voice] Microphone could not start");
@@ -1205,7 +1219,106 @@ public class ServerActivity extends Activity implements
         rebuildVoiceGrid();
     }
 
+    /**
+     * Voice effects path: the app captures the microphone itself, runs the effect and
+     * hands PCM blocks to the SDK with insertAudioBlock(). The SDK microphone is off.
+     */
+    private boolean startVoiceEffects(String fx) {
+        try {
+            ttclient.enableVoiceTransmission(false);
+            ttclient.closeSoundInputDevice();
+            ttclient.enableVoiceActivation(false);
+        } catch (Throwable ignored) {
+        }
+        voiceBlockIndex = 0;
+        final VoiceFxMic mic = new VoiceFxMic();
+        boolean ok = mic.start(fx, settings, (data, samples, sampleRate) ->
+                sendVoiceBlock(data, samples, sampleRate));
+        if (!ok) {
+            return false;
+        }
+        voiceFxMic = mic;
+        voiceOn = true;
+        CallService.setMicOn(this, true);
+        updateMicButton();
+        rebuildVoiceGrid();
+        appendChat("[voice] Voice effect: " + VoiceFx.labelOf(fx));
+        return true;
+    }
+
+    private void sendVoiceBlock(short[] data, int samples, int sampleRate) {
+        synchronized (voiceFxLock) {
+            if (!voiceOn || ttclient == null || voiceFxMic == null) {
+                return;
+            }
+            try {
+                byte[] pcm = new byte[samples * 2];
+                for (int i = 0; i < samples; i++) {
+                    short v = data[i];
+                    pcm[i * 2] = (byte) (v & 0xff);
+                    pcm[i * 2 + 1] = (byte) ((v >> 8) & 0xff);
+                }
+                AudioBlock ab = new AudioBlock();
+                ab.nStreamID = 0;
+                ab.nSampleRate = sampleRate;
+                ab.nChannels = 1;
+                ab.nSamples = samples;
+                ab.uSampleIndex = (int) (voiceBlockIndex & 0x3fffffff);
+                ab.uStreamTypes = StreamType.STREAMTYPE_VOICE;
+                ab.lpRawAudio = pcm;
+                voiceBlockIndex += samples;
+                ttclient.insertAudioBlock(ab);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void stopVoiceEffects() {
+        VoiceFxMic mic = voiceFxMic;
+        voiceFxMic = null;
+        if (mic != null) {
+            mic.stop();
+        }
+        synchronized (voiceFxLock) {
+            if (ttclient != null) {
+                try {
+                    AudioBlock end = new AudioBlock();
+                    end.nSamples = 0;
+                    ttclient.insertAudioBlock(end);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private void showVoiceEffectDialog() {
+        final String[] keys = SettingsStore.VOICE_EFFECT_KEYS;
+        final String[] labels = SettingsStore.VOICE_EFFECT_LABELS;
+        int checked = 0;
+        for (int i = 0; i < keys.length; i++) {
+            if (keys[i].equals(settings.voiceEffect)) {
+                checked = i;
+                break;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Voice Effects")
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    settings.voiceEffect = keys[which];
+                    settings.save();
+                    updateCallButtons();
+                    if (voiceOn) {
+                        stopVoice();
+                        startVoice();
+                    }
+                    dialog.dismiss();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
     private void stopVoice() {
+        stopVoiceEffects();
         if (ttclient != null && voiceOn) {
             try {
                 ttclient.enableVoiceTransmission(false);
@@ -1264,6 +1377,12 @@ public class ServerActivity extends Activity implements
                     ? R.drawable.bg_round_on : R.drawable.bg_round_off);
             screenButton.setColorFilter(screenSharing ? 0xFF202124 : 0xFFFFFFFF);
         }
+        if (voiceFxButton != null) {
+            boolean fxOn = !VoiceFx.isNormal(settings.voiceEffect);
+            voiceFxButton.setBackgroundResource(fxOn
+                    ? R.drawable.bg_round_on : R.drawable.bg_round_off);
+            voiceFxButton.setColorFilter(fxOn ? 0xFF202124 : 0xFFFFFFFF);
+        }
         if (handButton != null) {
             handButton.setBackgroundResource(handRaised
                     ? R.drawable.bg_round_on : R.drawable.bg_round_off);
@@ -1298,12 +1417,12 @@ public class ServerActivity extends Activity implements
             Toast.makeText(this, "Join a channel first.", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (firstRealCameraDevice() == null) {
-            showCameraUnsupported();
-            return;
-        }
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+            return;
+        }
+        if (firstRealCameraDevice() == null) {
+            showCameraUnsupported();
             return;
         }
         startCamera();

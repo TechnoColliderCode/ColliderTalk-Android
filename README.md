@@ -58,6 +58,18 @@ The server screen still uses the ColliderTalk dark theme from Windows:
   into the TeamTalk channel. Type commands in the bot's channel or in private
   chat: `p <song>`, `q`, `n`, `s`, `b`, `v <0-100>`, `help`.
 
+## Voice Effects
+
+The voice control bar has a Voice Effects button between Share Screen and Raise
+Hand. Tap it to pick an effect: Normal, Echo & Reverb, Deep Voice, Chipmunk, Robot,
+Walkie Talkie, Megaphone, Monster, Alien, Underwater, Chorus, Telephone, Ghost,
+Whisper, Harmony, Vibrato, Flanger, Old Tape, 8 Bit, Titan, Cyber Droid,
+Crystal Fairy, Dark Choir, Space Comms and Glitch.
+
+When an effect is on, ColliderTalk captures the microphone itself, runs the effect
+and sends the audio to the TeamTalk library with its custom audio input call. The
+Normal setting uses the normal TeamTalk microphone path.
+
 ## Transfer from TeamTalk
 
 If the TeamTalk app is on the phone, ColliderTalk asks if you want to move your
@@ -101,9 +113,9 @@ Each push to GitHub builds a debug APK. No Play Store account is needed.
 3. Click the latest **Build APK** run.
 4. Download the artifact **ColliderTalk-debug-apk**. Unzip it to get `app-debug.apk`.
 
-The workflow builds the TeamTalk SDK for Android from TeamTalk 5 source (with
-Android camera capture). The first run takes about one hour. Later runs reuse
-the cached SDK files. The SDK files are not stored in this repo.
+The workflow builds the TeamTalk SDK for Android from TeamTalk 5 source at commit
+`0c052d3e` (with Android camera capture). The first run takes about one hour. Later
+runs reuse the cached SDK files. The SDK files are not stored in this repo.
 
 ### Optional: TeamTalk SDK license
 

@@ -739,6 +739,17 @@
             android:src="@drawable/ic_screen_share" />
 
         <ImageButton
+            android:id="@+id/voiceFxButton"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_round_off"
+            android:contentDescription="Voice Effects"
+            android:padding="11dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_voice_fx" />
+
+        <ImageButton
             android:id="@+id/handButton"
             android:layout_width="46dp"
             android:layout_height="46dp"
