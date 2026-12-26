@@ -152,7 +152,10 @@ public class ServerActivity extends Activity implements
     private TeamTalkEventHandler eventHandler;
     private SettingsStore settings;
     private boolean autoMicDone = false;
-    private boolean reconnecting = false;
+    /** True while the user wants the call. Auto-reconnect runs until the login is back. */
+    private boolean wantCall = false;
+    private boolean connecting = false;
+    private int lastChannelId = 0;
     private String serverLabel = "";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<Integer, User> users = new HashMap<>();
@@ -307,23 +310,44 @@ public class ServerActivity extends Activity implements
         }
     };
 
-    private final Runnable reconnectRunnable = new Runnable() {
+    /** Retries the server connection until the login is back, so a call survives network drops. */
+    private final Runnable reconnectTick = new Runnable() {
         @Override
         public void run() {
-            reconnecting = false;
-            if (isFinishing() || isDestroyed() || ttclient == null) {
+            handler.removeCallbacks(this);
+            if (!wantCall || ttclient == null || loggedIn || isFinishing() || isDestroyed()) {
                 return;
             }
-            setStatus("Connecting to " + host + "...");
-            try {
-                ttclient.disconnect();
-            } catch (Exception ignored) {
+            if (!connecting) {
+                connecting = true;
+                setStatus("Reconnecting to " + host + "...");
+                try {
+                    ttclient.disconnect();
+                } catch (Exception ignored) {
+                }
+                if (!ttclient.connect(host, tcpPort, udpPort, 0, 0, encrypted)) {
+                    connecting = false;
+                    setStatus("Could not start connection");
+                }
             }
-            if (!ttclient.connect(host, tcpPort, udpPort, 0, 0, encrypted)) {
-                setStatus("Could not start connection");
-            }
+            handler.postDelayed(this, 4000);
         }
     };
+
+    /** Starts the reconnect loop if the call is wanted but the login is not there. */
+    private void ensureReconnect() {
+        if (wantCall && ttclient != null && !loggedIn) {
+            handler.removeCallbacks(reconnectTick);
+            handler.post(reconnectTick);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Android can drop the socket while the app is in the background. Log back in at once.
+        ensureReconnect();
+    }
 
     public static Intent newIntent(Context ctx, ServerStore.ServerEntry e) {
         Intent i = new Intent(ctx, ServerActivity.class);
@@ -519,17 +543,23 @@ public class ServerActivity extends Activity implements
         rebuildAll();
         handler.post(pollEvents);
 
+        wantCall = true;
         setStatus("Connecting to " + host + "...");
+        connecting = true;
         boolean ok = ttclient.connect(host, tcpPort, udpPort, 0, 0, encrypted);
         if (!ok) {
+            connecting = false;
             setStatus("Could not start connection");
+            ensureReconnect();
         }
     }
 
     @Override
     protected void onDestroy() {
+        wantCall = false;
+        connecting = false;
         handler.removeCallbacks(pollEvents);
-        handler.removeCallbacks(reconnectRunnable);
+        handler.removeCallbacks(reconnectTick);
         handler.removeCallbacks(streamTick);
         if (ttclient != null) {
             try {
@@ -563,7 +593,7 @@ public class ServerActivity extends Activity implements
     /** TeamTalk X style: going back keeps the call on in the background. Use Leave to hang up. */
     @Override
     public void onBackPressed() {
-        if (loggedIn || voiceOn) {
+        if (loggedIn || voiceOn || wantCall) {
             Toast.makeText(this, "Call kept in the background. Tap Leave to hang up.",
                     Toast.LENGTH_SHORT).show();
             moveTaskToBack(true);
@@ -1246,6 +1276,20 @@ public class ServerActivity extends Activity implements
 
     // ---- Camera transmission (SDK video capture, like TeamTalk Android) ----
 
+    /**
+     * TeamTalk SDK 5.23a has no Android camera capture. Only the virtual device (RGB32)
+     * is listed, so the camera cannot start. A newer SDK lists real cameras (I420).
+     */
+    private void showCameraUnsupported() {
+        new AlertDialog.Builder(this)
+                .setTitle("Camera video")
+                .setMessage("Camera video cannot be sent from Android with the TeamTalk library "
+                        + "in this build. TeamTalk adds Android camera support in its next library "
+                        + "version. Use Share Screen to show your phone screen for now.")
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
     private void toggleCamera() {
         if (ttclient == null) {
             return;
@@ -1258,6 +1302,10 @@ public class ServerActivity extends Activity implements
             Toast.makeText(this, "Join a channel first.", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (firstRealCameraDevice() == null) {
+            showCameraUnsupported();
+            return;
+        }
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
             return;
@@ -1265,19 +1313,38 @@ public class ServerActivity extends Activity implements
         startCamera();
     }
 
+    /** Returns a camera device that gives real video frames (I420), or null. */
+    private VideoCaptureDevice firstRealCameraDevice() {
+        try {
+            Vector<VideoCaptureDevice> devs = new Vector<>();
+            TeamTalkBase.getVideoCaptureDevices(devs);
+            if (devs != null) {
+                for (VideoCaptureDevice d : devs) {
+                    if (d == null || d.videoFormats == null) {
+                        continue;
+                    }
+                    for (VideoFormat f : d.videoFormats) {
+                        if (f != null && f.picFourCC == FourCC.FOURCC_I420) {
+                            return d;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     private void startCamera() {
         if (ttclient == null || !loggedIn || myChannelId <= 0) {
             return;
         }
         try {
-            Vector<VideoCaptureDevice> devs = new Vector<>();
-            TeamTalkBase.getVideoCaptureDevices(devs);
-            if (devs.isEmpty()) {
-                Toast.makeText(this, "No camera was found for TeamTalk video.",
-                        Toast.LENGTH_LONG).show();
+            VideoCaptureDevice dev = firstRealCameraDevice();
+            if (dev == null) {
+                showCameraUnsupported();
                 return;
             }
-            VideoCaptureDevice dev = devs.get(0);
             VideoFormat fmt = pickVideoFormat(dev);
             if (!ttclient.initVideoCaptureDevice(dev.szDeviceID, fmt)) {
                 Toast.makeText(this, "Camera could not start.", Toast.LENGTH_LONG).show();
@@ -3929,6 +3996,7 @@ public class ServerActivity extends Activity implements
 
     @Override
     public void onConnectSuccess() {
+        connecting = false;
         setStatus("Connected. Logging in...");
         String nick = settings.displayName != null ? settings.displayName.trim() : "";
         if (TextUtils.isEmpty(nick)) {
@@ -3937,6 +4005,7 @@ public class ServerActivity extends Activity implements
         int cmdid = ttclient.doLoginEx(nick, username, password, "ColliderTalk");
         if (cmdid < 0) {
             setStatus("Login could not start");
+            ensureReconnect();
         } else {
             CallService.start(this, serverLabel);
         }
@@ -3944,8 +4013,10 @@ public class ServerActivity extends Activity implements
 
     @Override
     public void onConnectFailed() {
+        connecting = false;
         setStatus("Connect failed");
         appendChat("[error] Connect failed");
+        ensureReconnect();
     }
 
     @Override
@@ -3955,6 +4026,7 @@ public class ServerActivity extends Activity implements
         stopMediaStream(true);
         stopVoice();
         closeAudio();
+        connecting = false;
         loggedIn = false;
         myChannelId = 0;
         handRaised = false;
@@ -3967,16 +4039,17 @@ public class ServerActivity extends Activity implements
         rebuildAll();
         appendChat("[error] Connection lost");
         playSound("connection_lost", "connection_lost");
-        if (settings.reconnect && !isFinishing() && !reconnecting) {
-            reconnecting = true;
+        if (wantCall && !isFinishing()) {
             setStatus("Connection lost. Reconnecting...");
-            handler.postDelayed(reconnectRunnable, 3000);
+            ensureReconnect();
         }
     }
 
     @Override
     public void onCmdMyselfLoggedIn(int myUserId, UserAccount account) {
         loggedIn = true;
+        connecting = false;
+        handler.removeCallbacks(reconnectTick);
         if (account != null) {
             myUserType = account.uUserType;
             myUserRights = account.uUserRights;
@@ -4001,7 +4074,10 @@ public class ServerActivity extends Activity implements
         } catch (Throwable ignored) {
         }
         sendProfilePicture(true);
-        if (settings.autoJoinChannel) {
+        if (lastChannelId > 0 && channels.containsKey(lastChannelId)) {
+            // Back in after a drop: go back to the channel the call was in.
+            joinChannelById(lastChannelId);
+        } else if (settings.autoJoinChannel) {
             joinConfiguredChannel();
         } else {
             setStatus("Logged in. Tap a channel to join.");
@@ -4011,6 +4087,9 @@ public class ServerActivity extends Activity implements
     @Override
     public void onCmdMyselfLoggedOut() {
         loggedIn = false;
+        connecting = false;
+        wantCall = false;
+        handler.removeCallbacks(reconnectTick);
         CallService.stop(this);
         setStatus("Logged out");
         playSound("logout", "logout");
@@ -4054,6 +4133,7 @@ public class ServerActivity extends Activity implements
         boolean me = user.nUserID == ttclient.getMyUserID();
         if (me) {
             myChannelId = user.nChannelID;
+            lastChannelId = user.nChannelID;
             browseChannelId = user.nChannelID;
             setStatus("");
             handRaised = false;
@@ -4100,6 +4180,7 @@ public class ServerActivity extends Activity implements
         users.put(user.nUserID, user);
         if (user.nUserID == ttclient.getMyUserID()) {
             myChannelId = 0;
+            lastChannelId = 0;
             handRaised = false;
             raisedHands.clear();
             updateCallButtons();

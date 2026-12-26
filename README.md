@@ -60,9 +60,11 @@ The server screen still uses the ColliderTalk dark theme from Windows:
 
 ## Not in this build yet
 
-Camera, Record, Share Screen and Raise Hand buttons; encryption (TLS) UI for the
-main server screen; voice effects; file transfer and TT file import; media
-streaming tab; desktop view; DJ mode and Premium features of Parekoy.
+- Camera send: TeamTalk SDK 5.23a has no Android camera capture. The camera button
+  shows a note about this. Camera send works when the app is built with a newer
+  TeamTalk SDK that lists real cameras.
+- Record button; encryption (TLS) UI for the main server screen; voice effects;
+  TT file import; desktop view; DJ mode and Premium features of Parekoy.
 
 ## Shared transport library
 

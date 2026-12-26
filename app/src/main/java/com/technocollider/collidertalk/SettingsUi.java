@@ -174,6 +174,7 @@ public class SettingsUi {
                 {"Shortcuts", "Keyboard shortcuts for the Windows version"},
                 {"Help", "How to use ColliderTalk"},
                 {"About", "Version information"},
+                {"Background Call", "Keep the call on when the app is in the background"},
         };
         // Colored menu icons, like TeamTalk X settings.
         int[] iconRes = {
@@ -187,10 +188,12 @@ public class SettingsUi {
                 R.drawable.ic_set_keyboard,
                 R.drawable.ic_set_help,
                 R.drawable.ic_set_info,
+                R.drawable.ic_set_monitor,
         };
         int[] iconColor = {
                 0xFF4CAF50, 0xFF2196F3, 0xFFFF9800, 0xFF9C27B0, 0xFFF44336,
                 0xFF00BCD4, 0xFFE91E63, 0xFF3F51B5, 0xFFFFC107, 0xFF009688,
+                0xFF4CAF50,
         };
         for (int i = 0; i < items.length; i++) {
             final int index = i;
@@ -271,9 +274,32 @@ public class SettingsUi {
             case 9:
                 showAbout();
                 break;
+            case 10:
+                showBackgroundCall();
+                break;
             default:
                 break;
         }
+    }
+
+        private void showBackgroundCall() {
+        LinearLayout body = subPage("Background Call");
+        addHint(body, "Android can stop an app that is in the background. To keep a call and the microphone on when you leave the app, set ColliderTalk to Unrestricted (or add it to Never sleeping apps).");
+        addButton(body, "Allow Background (Battery Settings)", R.drawable.bg_btn_accent, 0xFF000000, () -> {
+            try {
+                Intent i = new Intent(
+                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + activity.getPackageName()));
+                activity.startActivity(i);
+            } catch (Throwable t) {
+                try {
+                    activity.startActivity(new Intent(
+                            android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+        addHint(body, "When a call is on, ColliderTalk shows a call notification and tries to log in again if the network drops.");
     }
 
     private LinearLayout subPage(String title) {
