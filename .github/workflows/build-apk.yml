@@ -50,10 +50,9 @@ jobs:
 
       - name: Install SDK build tools
         if: steps.sdk-cache.outputs.cache-hit != 'true'
-        working-directory: TeamTalk5/Build
         run: |
           sudo apt-get update
-          sudo make depend-ubuntu24-android
+          sudo apt-get install -y autoconf cmake doxygen libtool nasm ninja-build p7zip-full pkg-config wget xz-utils
 
       - name: Build TeamTalk SDK for Android (arm64, x86_64)
         if: steps.sdk-cache.outputs.cache-hit != 'true'
