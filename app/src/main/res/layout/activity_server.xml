@@ -52,6 +52,15 @@
             android:layout_weight="1" />
 
         <TextView
+            android:id="@+id/handStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:text="&#x270B;"
+            android:textSize="16sp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/leaveButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -69,7 +78,7 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Top icon tabs: Channels, Chat, Private Messages, Media, Files, Streaming -->
+    <!-- Top icon tabs: Chat, Channels, People, Private Messages, Media, Files, Streaming -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="44dp"
@@ -180,7 +189,7 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <!-- Channels only -->
+        <!-- Channels: TeamTalk Plus style channel browser -->
         <LinearLayout
             android:id="@+id/pageChannels"
             android:layout_width="match_parent"
@@ -255,7 +264,7 @@
             </ScrollView>
         </LinearLayout>
 
-        <!-- Channel chat messages -->
+        <!-- Chat messages (TeamTalk Plus style) -->
         <LinearLayout
             android:id="@+id/pageChat"
             android:layout_width="match_parent"
@@ -264,19 +273,63 @@
             android:orientation="vertical"
             android:visibility="gone">
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp">
+
+                <TextView
+                    android:id="@+id/chatModeChannel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_wa_chip"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingStart="12dp"
+                    android:paddingTop="5dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="5dp"
+                    android:text="Channel"
+                    android:textColor="@color/text"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/chatModeGlobal"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_wa_chip"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingStart="12dp"
+                    android:paddingTop="5dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="5dp"
+                    android:text="Global"
+                    android:textColor="@color/text"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="@color/border" />
+
             <ScrollView
                 android:id="@+id/chatScroll"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1">
 
-                <TextView
-                    android:id="@+id/chatLog"
+                <LinearLayout
+                    android:id="@+id/chatList"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:padding="12dp"
-                    android:textColor="@color/text"
-                    android:textSize="13sp" />
+                    android:orientation="vertical"
+                    android:padding="4dp" />
             </ScrollView>
 
             <LinearLayout
@@ -321,26 +374,204 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Private messages -->
-        <LinearLayout
+        <!-- Private messages: TeamTalk Plus style conversation list and chat -->
+        <FrameLayout
             android:id="@+id/pagePrivate"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/bg_secondary"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/privateListPage"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="8dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Private Messages"
+                        android:textColor="@color/text"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/privateNew"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_btn_accent"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:paddingStart="10dp"
+                        android:paddingTop="5dp"
+                        android:paddingEnd="10dp"
+                        android:paddingBottom="5dp"
+                        android:text="New Message"
+                        android:textColor="#00251c"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/border" />
+
+                <ScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1">
+
+                    <LinearLayout
+                        android:id="@+id/privateConvList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp" />
+                </ScrollView>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/privateChatPage"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="12dp">
+
+                    <TextView
+                        android:id="@+id/privateBack"
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_list_item"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="&#x2190;"
+                        android:textColor="@color/accent"
+                        android:textSize="18sp" />
+
+                    <TextView
+                        android:id="@+id/privateChatTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Private chat"
+                        android:textColor="@color/text"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/border" />
+
+                <ScrollView
+                    android:id="@+id/privateScroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1">
+
+                    <LinearLayout
+                        android:id="@+id/privateMsgList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="4dp" />
+                </ScrollView>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="12dp">
+
+                    <EditText
+                        android:id="@+id/privateInput"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_chat_input"
+                        android:hint="Private message..."
+                        android:imeOptions="actionSend"
+                        android:inputType="text"
+                        android:maxLines="1"
+                        android:padding="10dp"
+                        android:singleLine="true"
+                        android:textColor="@color/text"
+                        android:textColorHint="@color/text_dim"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/privateSend"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_round_on"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:text="&#x27A4;"
+                        android:textColor="#000000"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- Media: active streams from users in the channel -->
+        <LinearLayout
+            android:id="@+id/pageMedia"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="@color/bg_secondary"
             android:orientation="vertical"
             android:visibility="gone">
 
-            <TextView
-                android:id="@+id/privateTarget"
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@color/bg_tertiary"
-                android:clickable="true"
-                android:focusable="true"
-                android:padding="12dp"
-                android:text="To: Select user &#x25BE;"
-                android:textColor="@color/accent"
-                android:textSize="13sp" />
+                android:layout_height="40dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Active Streams"
+                    android:textColor="@color/text"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <View
                 android:layout_width="match_parent"
@@ -348,90 +579,107 @@
                 android:background="@color/border" />
 
             <ScrollView
-                android:id="@+id/privateScroll"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1">
 
-                <TextView
-                    android:id="@+id/privateLog"
+                <LinearLayout
+                    android:id="@+id/mediaList"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:padding="12dp"
-                    android:textColor="@color/text"
-                    android:textSize="13sp" />
+                    android:orientation="vertical"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="4dp" />
             </ScrollView>
+        </LinearLayout>
+
+        <!-- Files: TeamTalk X style toolbar, transfers and remote files -->
+        <LinearLayout
+            android:id="@+id/pageFiles"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/bg_secondary"
+            android:orientation="vertical"
+            android:visibility="gone">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="12dp"
-                android:paddingTop="8dp"
-                android:paddingEnd="12dp"
-                android:paddingBottom="12dp">
+                android:paddingStart="10dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="6dp">
 
                 <EditText
-                    android:id="@+id/privateInput"
+                    android:id="@+id/filesSearch"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:background="@drawable/bg_chat_input"
-                    android:hint="Private message..."
-                    android:imeOptions="actionSend"
+                    android:hint="Search files"
                     android:inputType="text"
                     android:maxLines="1"
-                    android:padding="10dp"
+                    android:padding="9dp"
                     android:singleLine="true"
                     android:textColor="@color/text"
                     android:textColorHint="@color/text_dim"
                     android:textSize="13sp" />
 
                 <TextView
-                    android:id="@+id/privateSend"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
+                    android:id="@+id/filesUpload"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
-                    android:background="@drawable/bg_round_on"
+                    android:background="@drawable/bg_btn_accent"
                     android:clickable="true"
                     android:focusable="true"
-                    android:gravity="center"
-                    android:text="&#x27A4;"
-                    android:textColor="#000000"
-                    android:textSize="16sp"
+                    android:paddingStart="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="8dp"
+                    android:text="Upload"
+                    android:textColor="#00251c"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="@color/border" />
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1">
+
+                <LinearLayout
+                    android:id="@+id/filesList"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="12dp" />
+            </ScrollView>
         </LinearLayout>
 
-        <!-- Placeholder for Media, Files and Streaming -->
-        <LinearLayout
-            android:id="@+id/pagePlaceholder"
+        <!-- Streaming: TeamTalk X style media file stream controls -->
+        <ScrollView
+            android:id="@+id/pageStreaming"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="@color/bg_secondary"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:padding="24dp"
             android:visibility="gone">
 
-            <TextView
-                android:id="@+id/placeholderTitle"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:id="@+id/streamBox"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textColor="@color/text"
-                android:textSize="20sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/placeholderText"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:gravity="center"
-                android:textColor="@color/text_dim"
-                android:textSize="14sp" />
-        </LinearLayout>
+                android:orientation="vertical"
+                android:padding="16dp" />
+        </ScrollView>
     </FrameLayout>
 
     <View
@@ -439,7 +687,7 @@
         android:layout_height="1dp"
         android:background="@color/border" />
 
-    <!-- Voice control bar -->
+    <!-- Voice and call control bar: Mic, Deafen, Camera, Share Screen, Raise Hand -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="64dp"
@@ -449,23 +697,56 @@
 
         <ImageButton
             android:id="@+id/micButton"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
             android:background="@drawable/bg_round_red"
             android:contentDescription="Microphone Toggle"
-            android:padding="12dp"
+            android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_mic_off" />
 
         <ImageButton
             android:id="@+id/deafenButton"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginStart="12dp"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_marginStart="8dp"
             android:background="@drawable/bg_round_off"
             android:contentDescription="Deafen Toggle"
-            android:padding="12dp"
+            android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_headphones" />
+
+        <ImageButton
+            android:id="@+id/cameraButton"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_round_off"
+            android:contentDescription="Camera Toggle"
+            android:padding="11dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_video" />
+
+        <ImageButton
+            android:id="@+id/screenButton"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_round_off"
+            android:contentDescription="Share Screen Toggle"
+            android:padding="11dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_screen_share" />
+
+        <ImageButton
+            android:id="@+id/handButton"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_round_off"
+            android:contentDescription="Raise Hand Toggle"
+            android:padding="11dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_hand" />
     </LinearLayout>
 </LinearLayout>

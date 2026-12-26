@@ -46,6 +46,8 @@ public class CallService extends Service {
 
     private static volatile boolean alive;
     private static volatile boolean micOn;
+    private static volatile boolean cameraOn;
+    private static volatile boolean screenOn;
     private static volatile String serverTitle = "";
     private static volatile CallService instance;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -97,9 +99,55 @@ public class CallService extends Service {
         });
     }
 
+    /** Camera transmission needs the camera foreground service type. */
+    public static void setCameraOn(Context c, boolean on) {
+        if (cameraOn == on) {
+            return;
+        }
+        cameraOn = on;
+        // Run at once so the camera foreground type is active before the camera starts.
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            CallService s = instance;
+            if (s != null) {
+                s.goForeground();
+            }
+        } else {
+            MAIN.post(() -> {
+                CallService s = instance;
+                if (s != null) {
+                    s.goForeground();
+                }
+            });
+        }
+    }
+
+    /** Screen sharing needs the mediaProjection foreground service type. */
+    public static void setScreenOn(Context c, boolean on) {
+        if (screenOn == on) {
+            return;
+        }
+        screenOn = on;
+        // Must be active before getMediaProjection() is called.
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            CallService s = instance;
+            if (s != null) {
+                s.goForeground();
+            }
+        } else {
+            MAIN.post(() -> {
+                CallService s = instance;
+                if (s != null) {
+                    s.goForeground();
+                }
+            });
+        }
+    }
+
     public static void stop(Context c) {
         serverTitle = "";
         micOn = false;
+        cameraOn = false;
+        screenOn = false;
         try {
             c.stopService(new Intent(c, CallService.class));
         } catch (Throwable ignored) {
@@ -167,20 +215,37 @@ public class CallService extends Service {
         }
         boolean mic = micOn && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
+        boolean cam = cameraOn && checkSelfPermission(Manifest.permission.CAMERA)
+                == PackageManager.PERMISSION_GRANTED;
         if (Build.VERSION.SDK_INT >= 30) {
+            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
             if (mic) {
-                try {
-                    startForeground(NOTE_ID, n,
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                                    | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
-                    return;
-                } catch (Throwable ignored) {
-                }
+                types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            }
+            if (cam) {
+                types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+            }
+            if (screenOn) {
+                types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
             }
             try {
-                startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                startForeground(NOTE_ID, n, types);
                 return;
             } catch (Throwable ignored) {
+                if (mic) {
+                    try {
+                        startForeground(NOTE_ID, n,
+                                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                                        | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+                        return;
+                    } catch (Throwable ignored2) {
+                    }
+                }
+                try {
+                    startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                    return;
+                } catch (Throwable ignored3) {
+                }
             }
         }
         try {

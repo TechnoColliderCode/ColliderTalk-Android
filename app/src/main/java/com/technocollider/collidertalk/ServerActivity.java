@@ -3,8 +3,24 @@ package com.technocollider.collidertalk;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.AudioManager;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.MediaProjection;
+import android.media.MediaProjectionManager;
+import android.net.Uri;
+import android.os.Environment;
+import android.os.SystemClock;
+import android.provider.OpenableColumns;
+import android.util.DisplayMetrics;
+import android.widget.ProgressBar;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -36,17 +52,36 @@ import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.Vector;
 
+import dk.bearware.AudioPreprocessor;
+import dk.bearware.AudioPreprocessorType;
+import dk.bearware.BitmapFormat;
 import dk.bearware.Channel;
+import dk.bearware.DesktopProtocol;
+import dk.bearware.DesktopWindow;
+import dk.bearware.FileTransfer;
+import dk.bearware.FileTransferStatus;
+import dk.bearware.FourCC;
+import dk.bearware.MediaFilePlayback;
+import dk.bearware.MediaFilePlaybackConstants;
+import dk.bearware.RemoteFile;
+import dk.bearware.VideoCaptureDevice;
+import dk.bearware.VideoCodec;
+import dk.bearware.VideoFormat;
 import dk.bearware.ChannelType;
 import dk.bearware.ClientErrorMsg;
 import dk.bearware.ClientFlag;
@@ -87,6 +122,9 @@ public class ServerActivity extends Activity implements
         ClientEventListener.OnCmdChannelUpdateListener,
         ClientEventListener.OnCmdChannelRemoveListener,
         ClientEventListener.OnCmdErrorListener,
+        ClientEventListener.OnCmdFileNewListener,
+        ClientEventListener.OnCmdFileRemoveListener,
+        ClientEventListener.OnFileTransferListener,
         ClientEventListener.OnUserStateChangeListener {
 
     private static final int REQ_RECORD_AUDIO = 1002;
@@ -95,6 +133,11 @@ public class ServerActivity extends Activity implements
     private static final int STATUSMODE_QUESTION = 0x04;
     private static final String PFP_PREFIX = "CTPFP|";
     private static final int PFP_CHUNK = 380;
+    private static final String HAND_PREFIX = "CTHAND|";
+    private static final int REQ_CAMERA = 1004;
+    private static final int REQ_PICK_UPLOAD = 1005;
+    private static final int REQ_PICK_STREAM = 1006;
+    private static final int REQ_SCREEN_CAPTURE = 1007;
 
     private String host = "";
     private String username = "";
@@ -131,17 +174,22 @@ public class ServerActivity extends Activity implements
     private boolean loggedIn = false;
     private boolean voiceOn = false;
     private boolean deafened = false;
-    private boolean duplexMode = false;
     private int myChannelId = 0;
 
     private TextView statusText;
-    private TextView chatLog;
+    private LinearLayout chatList;
     private LinearLayout channelList;
     private GridLayout voiceGrid;
     private EditText chatInput;
     private ScrollView chatScroll;
     private ImageButton micButton;
     private ImageButton deafenButton;
+    private ImageButton cameraButton;
+    private ImageButton screenButton;
+    private ImageButton handButton;
+    private TextView handStatus;
+    private TextView chatModeChannel;
+    private TextView chatModeGlobal;
 
     // Top icon tab bar and its pages
     private ImageButton tabChannels;
@@ -155,16 +203,94 @@ public class ServerActivity extends Activity implements
     private View pagePeople;
     private View pageChat;
     private View pagePrivate;
-    private View pagePlaceholder;
-    private TextView placeholderTitle;
-    private TextView placeholderText;
-    private TextView privateTarget;
-    private TextView privateLog;
+    private View pageMedia;
+    private View pageFiles;
+    private View pageStreaming;
+    private LinearLayout privateListPage;
+    private LinearLayout privateChatPage;
+    private LinearLayout privateConvList;
+    private LinearLayout privateMsgList;
+    private TextView privateChatTitle;
     private EditText privateInput;
     private ScrollView privateScroll;
+    private LinearLayout mediaList;
+    private LinearLayout filesList;
+    private EditText filesSearch;
+    private TextView filesUpload;
+    private LinearLayout streamBox;
     private int currentTab = 0;
     private int privateTargetId = -1;
+    private boolean privateChatOpen = false;
 
+    // Chat lines (TeamTalk Plus style)
+    private static final int LINE_CHANNEL = 0;
+    private static final int LINE_BROADCAST = 1;
+    private static final int LINE_PRIVATE = 2;
+    private static final int LINE_LOG = 3;
+    private static final int LINE_ERROR = 4;
+
+    private static class ChatLine {
+        int kind;
+        boolean mine;
+        String sender;
+        String text;
+        long time;
+        int userId;
+
+        ChatLine(int kind, boolean mine, String sender, String text, long time, int userId) {
+            this.kind = kind;
+            this.mine = mine;
+            this.sender = sender == null ? "" : sender;
+            this.text = text == null ? "" : text;
+            this.time = time;
+            this.userId = userId;
+        }
+    }
+
+    private final List<ChatLine> channelLines = new ArrayList<>();
+    private final List<ChatLine> globalLines = new ArrayList<>();
+    private final LinkedHashMap<Integer, List<ChatLine>> privateLines = new LinkedHashMap<>();
+    private int chatMode = 0;
+    private boolean rebuildScheduled = false;
+
+    // Channel browser (TeamTalk Plus style)
+    private int browseChannelId = 0;
+
+    // Camera, screen share and raise hand
+    private boolean cameraOn = false;
+    private boolean handRaised = false;
+    private final Set<Integer> raisedHands = new HashSet<>();
+    private boolean screenSharing = false;
+    private MediaProjection mediaProjection;
+    private VirtualDisplay virtualDisplay;
+    private ImageReader screenReader;
+    private long lastScreenFrameAt = 0;
+
+    // Files (TeamTalk X style)
+    private final Map<Integer, RemoteFile> remoteFiles = new LinkedHashMap<>();
+    private final Map<Integer, FileTransfer> fileTransfers = new LinkedHashMap<>();
+    private String filesQuery = "";
+
+    // Streaming (TeamTalk X style)
+    private String streamPath = null;
+    private String streamFileName = "";
+    private boolean streamActive = false;
+    private boolean streamPaused = false;
+    private long streamStartPosMs = 0;
+    private long streamBaseWallMs = 0;
+    private TextView streamPosText;
+    private final Runnable streamTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!streamActive) {
+                return;
+            }
+            if (streamPosText != null) {
+                streamPosText.setText(formatStreamPosition(currentStreamPosMs()));
+            }
+            handler.postDelayed(this, 1000);
+        }
+    };
     private final Runnable pollEvents = new Runnable() {
         @Override
         public void run() {
@@ -248,13 +374,19 @@ public class ServerActivity extends Activity implements
         TextView serverTitle = findViewById(R.id.serverTitle);
         TextView serverSub = findViewById(R.id.serverSub);
         statusText = findViewById(R.id.statusText);
-        chatLog = findViewById(R.id.chatLog);
+        chatList = findViewById(R.id.chatList);
         channelList = findViewById(R.id.channelList);
         voiceGrid = findViewById(R.id.voiceGrid);
         chatInput = findViewById(R.id.chatInput);
         chatScroll = findViewById(R.id.chatScroll);
         micButton = findViewById(R.id.micButton);
         deafenButton = findViewById(R.id.deafenButton);
+        cameraButton = findViewById(R.id.cameraButton);
+        screenButton = findViewById(R.id.screenButton);
+        handButton = findViewById(R.id.handButton);
+        handStatus = findViewById(R.id.handStatus);
+        chatModeChannel = findViewById(R.id.chatModeChannel);
+        chatModeGlobal = findViewById(R.id.chatModeGlobal);
 
         tabChannels = findViewById(R.id.tabChannels);
         tabPeople = findViewById(R.id.tabPeople);
@@ -267,13 +399,21 @@ public class ServerActivity extends Activity implements
         pagePeople = findViewById(R.id.pagePeople);
         pageChat = findViewById(R.id.pageChat);
         pagePrivate = findViewById(R.id.pagePrivate);
-        pagePlaceholder = findViewById(R.id.pagePlaceholder);
-        placeholderTitle = findViewById(R.id.placeholderTitle);
-        placeholderText = findViewById(R.id.placeholderText);
-        privateTarget = findViewById(R.id.privateTarget);
-        privateLog = findViewById(R.id.privateLog);
+        pageMedia = findViewById(R.id.pageMedia);
+        pageFiles = findViewById(R.id.pageFiles);
+        pageStreaming = findViewById(R.id.pageStreaming);
+        privateListPage = findViewById(R.id.privateListPage);
+        privateChatPage = findViewById(R.id.privateChatPage);
+        privateConvList = findViewById(R.id.privateConvList);
+        privateMsgList = findViewById(R.id.privateMsgList);
+        privateChatTitle = findViewById(R.id.privateChatTitle);
         privateInput = findViewById(R.id.privateInput);
         privateScroll = findViewById(R.id.privateScroll);
+        mediaList = findViewById(R.id.mediaList);
+        filesList = findViewById(R.id.filesList);
+        filesSearch = findViewById(R.id.filesSearch);
+        filesUpload = findViewById(R.id.filesUpload);
+        streamBox = findViewById(R.id.streamBox);
 
         serverLabel = TextUtils.isEmpty(serverName) ? host : serverName;
         serverTitle.setText(serverLabel);
@@ -311,6 +451,9 @@ public class ServerActivity extends Activity implements
         eventHandler.registerOnCmdChannelUpdate(this, true);
         eventHandler.registerOnCmdChannelRemove(this, true);
         eventHandler.registerOnCmdError(this, true);
+        eventHandler.registerOnCmdFileNew(this, true);
+        eventHandler.registerOnCmdFileRemove(this, true);
+        eventHandler.registerOnFileTransfer(this, true);
         eventHandler.registerOnUserStateChange(this, true);
 
         findViewById(R.id.leaveButton).setOnClickListener(v -> finish());
@@ -332,7 +475,8 @@ public class ServerActivity extends Activity implements
                 finish();
             }
         });
-        privateTarget.setOnClickListener(v -> pickPrivateTarget());
+        findViewById(R.id.privateNew).setOnClickListener(v -> pickPrivateTarget());
+        findViewById(R.id.privateBack).setOnClickListener(v -> closePrivateChat());
         findViewById(R.id.privateSend).setOnClickListener(v -> sendPrivate());
         privateInput.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEND) {
@@ -341,8 +485,8 @@ public class ServerActivity extends Activity implements
             }
             return false;
         });
-        micButton.setOnClickListener(v -> toggleMic());
-        deafenButton.setOnClickListener(v -> toggleDeafen());
+        chatModeChannel.setOnClickListener(v -> setChatMode(0));
+        chatModeGlobal.setOnClickListener(v -> setChatMode(1));
         findViewById(R.id.sendButton).setOnClickListener(v -> sendChat());
         chatInput.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEND) {
@@ -351,7 +495,24 @@ public class ServerActivity extends Activity implements
             }
             return false;
         });
+        micButton.setOnClickListener(v -> toggleMic());
+        deafenButton.setOnClickListener(v -> toggleDeafen());
+        cameraButton.setOnClickListener(v -> toggleCamera());
+        screenButton.setOnClickListener(v -> toggleScreenShare());
+        handButton.setOnClickListener(v -> toggleHand());
+        filesUpload.setOnClickListener(v -> pickUploadFile());
+        filesSearch.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                filesQuery = s == null ? "" : s.toString().trim().toLowerCase(Locale.ROOT);
+                rebuildFilesPage();
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
 
+        updateMicButton();
+        updateDeafenButton();
+        updateCallButtons();
         updateMicButton();
         updateDeafenButton();
         showTab(1);
@@ -369,8 +530,12 @@ public class ServerActivity extends Activity implements
     protected void onDestroy() {
         handler.removeCallbacks(pollEvents);
         handler.removeCallbacks(reconnectRunnable);
+        handler.removeCallbacks(streamTick);
         if (ttclient != null) {
             try {
+                stopCamera();
+                stopScreenShare();
+                stopMediaStream(true);
                 stopVoice();
                 ttclient.disconnect();
                 closeAudio();
@@ -445,11 +610,6 @@ public class ServerActivity extends Activity implements
         }
     }
 
-    private void appendChat(String line) {
-        chatLog.append(line + "\n");
-        chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
-    }
-
     // ---- Top icon tabs and pages ----
 
     private void showTab(int index) {
@@ -458,17 +618,9 @@ public class ServerActivity extends Activity implements
         pageChannels.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
         pagePeople.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
         pagePrivate.setVisibility(index == 3 ? View.VISIBLE : View.GONE);
-        pagePlaceholder.setVisibility(index >= 4 ? View.VISIBLE : View.GONE);
-        if (index == 4) {
-            placeholderTitle.setText("Media");
-            placeholderText.setText("Media file playback is not in this Android build yet.");
-        } else if (index == 5) {
-            placeholderTitle.setText("Files");
-            placeholderText.setText("The server file list and file transfer are not in this Android build yet.");
-        } else if (index == 6) {
-            placeholderTitle.setText("Streaming");
-            placeholderText.setText("Media streaming is not in this Android build yet.");
-        }
+        pageMedia.setVisibility(index == 4 ? View.VISIBLE : View.GONE);
+        pageFiles.setVisibility(index == 5 ? View.VISIBLE : View.GONE);
+        pageStreaming.setVisibility(index == 6 ? View.VISIBLE : View.GONE);
         int accent = 0xFF00D4AA;
         int dim = 0xFF888888;
         tabChat.setColorFilter(currentTab == 0 ? accent : dim);
@@ -479,15 +631,230 @@ public class ServerActivity extends Activity implements
         tabFiles.setColorFilter(currentTab == 5 ? accent : dim);
         tabStreaming.setColorFilter(currentTab == 6 ? accent : dim);
         if (index == 0) {
-            chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
+            updateChatModeButtons();
+            refreshChatList();
+        } else if (index == 1) {
+            rebuildChannelList();
+        } else if (index == 2) {
+            rebuildVoiceGrid();
         } else if (index == 3) {
-            privateScroll.post(() -> privateScroll.fullScroll(View.FOCUS_DOWN));
+            if (privateChatOpen && privateTargetId > 0) {
+                openPrivateChat(privateTargetId);
+            } else {
+                showPrivateListPage();
+            }
+        } else if (index == 4) {
+            rebuildMediaPage();
+        } else if (index == 5) {
+            refreshRemoteFiles();
+            rebuildFilesPage();
+        } else if (index == 6) {
+            rebuildStreamPage();
         }
     }
 
+    private void setChatMode(int mode) {
+        chatMode = mode;
+        updateChatModeButtons();
+        refreshChatList();
+    }
+
+    private void updateChatModeButtons() {
+        if (chatModeChannel == null || chatModeGlobal == null) {
+            return;
+        }
+        chatModeChannel.setBackgroundResource(chatMode == 0
+                ? R.drawable.bg_wa_chip_selected : R.drawable.bg_wa_chip);
+        chatModeGlobal.setBackgroundResource(chatMode == 1
+                ? R.drawable.bg_wa_chip_selected : R.drawable.bg_wa_chip);
+        chatModeChannel.setTextColor(chatMode == 0 ? 0xFF00D4AA : 0xFF9E9E9E);
+        chatModeGlobal.setTextColor(chatMode == 1 ? 0xFF00D4AA : 0xFF9E9E9E);
+    }
+
+    /** Chat log line from the app, shown like TeamTalk Plus history lines. */
+    private void appendChat(String line) {
+        addChannelLine(new ChatLine(LINE_LOG, false, "", line, System.currentTimeMillis(), 0));
+    }
+
+    private void addChannelLine(ChatLine line) {
+        channelLines.add(line);
+        if (channelLines.size() > 400) {
+            channelLines.remove(0);
+        }
+        if (currentTab == 0 && chatMode == 0) {
+            refreshChatList();
+        }
+    }
+
+    private void addGlobalLine(ChatLine line) {
+        globalLines.add(line);
+        if (globalLines.size() > 400) {
+            globalLines.remove(0);
+        }
+        if (currentTab == 0 && chatMode == 1) {
+            refreshChatList();
+        }
+    }
+
+    private void addPrivateLine(int userId, ChatLine line) {
+        List<ChatLine> list = privateLinesFor(userId);
+        list.add(line);
+        if (list.size() > 400) {
+            list.remove(0);
+        }
+        if (currentTab == 3) {
+            if (privateChatOpen && privateTargetId == userId) {
+                refreshPrivateChat();
+            } else if (!privateChatOpen) {
+                refreshPrivateConversationList();
+            }
+        }
+    }
+
+    private List<ChatLine> privateLinesFor(int userId) {
+        List<ChatLine> list = privateLines.get(userId);
+        if (list == null) {
+            list = new ArrayList<>();
+            privateLines.put(userId, list);
+        }
+        return list;
+    }
+
     private void appendPrivate(String line) {
-        privateLog.append(line + "\n");
-        privateScroll.post(() -> privateScroll.fullScroll(View.FOCUS_DOWN));
+        if (privateTargetId > 0) {
+            addPrivateLine(privateTargetId,
+                    new ChatLine(LINE_LOG, false, "", line, System.currentTimeMillis(), 0));
+        } else {
+            appendChat(line);
+        }
+    }
+
+    private void scrollToBottom(ScrollView scroll) {
+        if (scroll == null) {
+            return;
+        }
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void refreshChatList() {
+        if (chatList == null) {
+            return;
+        }
+        chatList.removeAllViews();
+        List<ChatLine> lines = chatMode == 0 ? channelLines : globalLines;
+        if (lines.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText(chatMode == 0
+                    ? "No messages in this channel yet."
+                    : "No global messages yet.");
+            empty.setTextColor(0xFF888888);
+            empty.setTextSize(13);
+            empty.setPadding(dp(12), dp(16), dp(12), dp(16));
+            chatList.addView(empty);
+        } else {
+            for (ChatLine l : lines) {
+                chatList.addView(makeMessageRow(l));
+            }
+        }
+        scrollToBottom(chatScroll);
+    }
+
+    private static String formatLineTime(long t) {
+        try {
+            return new SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(new Date(t));
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    /** One chat row in the TeamTalk Plus style: bold message text, sender and time below it. */
+    private View makeMessageRow(final ChatLine l) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(8);
+        box.setPadding(p, dp(6), p, dp(6));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(4), dp(2), dp(4), dp(2));
+        box.setLayoutParams(lp);
+
+        if (l.kind == LINE_LOG || l.kind == LINE_ERROR) {
+            box.setBackgroundColor(l.kind == LINE_ERROR ? 0xFF5A1E1E : 0xFF202020);
+            TextView msg = new TextView(this);
+            msg.setText(l.text);
+            msg.setTextColor(l.kind == LINE_ERROR ? 0xFFFFD5D5 : 0xFFB0B0B0);
+            msg.setTextSize(12);
+            box.addView(msg);
+            TextView time = new TextView(this);
+            time.setText(formatLineTime(l.time));
+            time.setTextColor(0xFF888888);
+            time.setTextSize(10);
+            time.setGravity(Gravity.END);
+            box.addView(time);
+        } else {
+            box.setBackgroundColor(l.mine ? 0xFF659F5D : 0xFF4C9FFF);
+            TextView msg = new TextView(this);
+            msg.setText(l.text);
+            msg.setAutoLinkMask(android.text.util.Linkify.WEB_URLS
+                    | android.text.util.Linkify.EMAIL_ADDRESSES);
+            msg.setTextColor(0xFFFFFFFF);
+            msg.setTextSize(14);
+            msg.setTypeface(null, Typeface.BOLD);
+            box.addView(msg);
+            LinearLayout bottom = new LinearLayout(this);
+            bottom.setOrientation(LinearLayout.HORIZONTAL);
+            bottom.setGravity(Gravity.END);
+            TextView name = new TextView(this);
+            name.setText(l.sender);
+            name.setTextColor(0xFFFFFFFF);
+            name.setTextSize(11);
+            bottom.addView(name);
+            TextView time = new TextView(this);
+            time.setText("  " + formatLineTime(l.time));
+            time.setTextColor(0xFFFFFFFF);
+            time.setTextSize(11);
+            bottom.addView(time);
+            box.addView(bottom);
+        }
+        box.setOnLongClickListener(v -> {
+            showMessageActions(l);
+            return true;
+        });
+        return box;
+    }
+
+    private void showMessageActions(final ChatLine l) {
+        final List<String> items = new ArrayList<>();
+        items.add("Copy Message");
+        if (l.kind != LINE_LOG && l.kind != LINE_ERROR && !TextUtils.isEmpty(l.sender)) {
+            items.add("Copy Name");
+        }
+        final String[] arr = items.toArray(new String[0]);
+        new AlertDialog.Builder(this)
+                .setTitle(l.kind == LINE_LOG || l.kind == LINE_ERROR ? "Message" : l.sender)
+                .setItems(arr, (d, which) -> {
+                    String text = which == 0 ? l.text : l.sender;
+                    try {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("ColliderTalk", text));
+                            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                })
+                .show();
+    }
+
+    private String userNameForId(int userId) {
+        User u = users.get(userId);
+        if (u != null) {
+            return displayName(u);
+        }
+        if (ttclient != null && ttclient.getMyUserID() == userId) {
+            return "You";
+        }
+        return "User #" + userId;
     }
 
     private void pickPrivateTarget() {
@@ -505,7 +872,7 @@ public class ServerActivity extends Activity implements
                 displayName(a).toLowerCase(Locale.ROOT)
                         .compareTo(displayName(b).toLowerCase(Locale.ROOT)));
         if (targets.isEmpty()) {
-            appendPrivate("[private] No other users online");
+            Toast.makeText(this, "No other users online", Toast.LENGTH_SHORT).show();
             return;
         }
         final String[] names = new String[targets.size()];
@@ -519,9 +886,10 @@ public class ServerActivity extends Activity implements
         new AlertDialog.Builder(this)
                 .setTitle("Send private message to")
                 .setSingleChoiceItems(names, checked, (d, which) -> {
-                    privateTargetId = targets.get(which).nUserID;
-                    privateTarget.setText("To: " + names[which] + " \u25BE");
+                    int uid = targets.get(which).nUserID;
                     d.dismiss();
+                    showTab(3);
+                    openPrivateChat(uid);
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -536,7 +904,7 @@ public class ServerActivity extends Activity implements
             return;
         }
         if (privateTargetId <= 0 || !users.containsKey(privateTargetId)) {
-            appendPrivate("[private] Pick a user first (tap To:)");
+            appendPrivate("[private] Pick an online user first");
             return;
         }
         TextMessage msg = new TextMessage();
@@ -552,6 +920,178 @@ public class ServerActivity extends Activity implements
         }
     }
 
+    /** Opens the private chat page for one user, like TeamTalk Plus TextMessageActivity. */
+    private void openPrivateChat(int userId) {
+        privateTargetId = userId;
+        privateChatOpen = true;
+        if (privateListPage != null) {
+            privateListPage.setVisibility(View.GONE);
+        }
+        if (privateChatPage != null) {
+            privateChatPage.setVisibility(View.VISIBLE);
+        }
+        if (privateChatTitle != null) {
+            privateChatTitle.setText(userNameForId(userId));
+        }
+        refreshPrivateChat();
+    }
+
+    private void closePrivateChat() {
+        showPrivateListPage();
+    }
+
+    private void showPrivateListPage() {
+        privateChatOpen = false;
+        if (privateChatPage != null) {
+            privateChatPage.setVisibility(View.GONE);
+        }
+        if (privateListPage != null) {
+            privateListPage.setVisibility(View.VISIBLE);
+        }
+        refreshPrivateConversationList();
+    }
+
+    private void refreshPrivateChat() {
+        if (privateMsgList == null) {
+            return;
+        }
+        if (privateChatTitle != null) {
+            privateChatTitle.setText(userNameForId(privateTargetId));
+        }
+        privateMsgList.removeAllViews();
+        List<ChatLine> lines = privateLines.get(privateTargetId);
+        if (lines == null || lines.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("No messages yet.");
+            empty.setTextColor(0xFF888888);
+            empty.setTextSize(13);
+            empty.setPadding(dp(12), dp(16), dp(12), dp(16));
+            privateMsgList.addView(empty);
+        } else {
+            for (ChatLine l : lines) {
+                privateMsgList.addView(makeMessageRow(l));
+            }
+        }
+        scrollToBottom(privateScroll);
+    }
+
+    private void refreshPrivateConversationList() {
+        if (privateConvList == null) {
+            return;
+        }
+        privateConvList.removeAllViews();
+        List<Integer> ids = new ArrayList<>();
+        for (Map.Entry<Integer, List<ChatLine>> e : privateLines.entrySet()) {
+            if (!e.getValue().isEmpty()) {
+                ids.add(e.getKey());
+            }
+        }
+        Collections.sort(ids, (a, b) -> {
+            List<ChatLine> la = privateLines.get(a);
+            List<ChatLine> lb = privateLines.get(b);
+            long ta = la == null || la.isEmpty() ? 0 : la.get(la.size() - 1).time;
+            long tb = lb == null || lb.isEmpty() ? 0 : lb.get(lb.size() - 1).time;
+            return Long.compare(tb, ta);
+        });
+        if (ids.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("No private conversations yet.\nTap New Message to start one.");
+            empty.setTextColor(0xFF888888);
+            empty.setTextSize(13);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(24), dp(40), dp(24), dp(40));
+            privateConvList.addView(empty);
+            return;
+        }
+        for (final int uid : ids) {
+            List<ChatLine> lines = privateLines.get(uid);
+            ChatLine last = lines.get(lines.size() - 1);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(60));
+            row.setPadding(dp(12), dp(8), dp(12), dp(8));
+            row.setBackgroundResource(R.drawable.bg_list_item);
+
+            String raw = userNameForId(uid);
+            Bitmap bmp = memberAvatar(users.get(uid), raw, false);
+            int sz = dp(40);
+            if (bmp != null) {
+                ImageView iv = new ImageView(this);
+                iv.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
+                iv.setImageDrawable(Avatars.circle(bmp, sz));
+                row.addView(iv);
+            } else {
+                TextView av = new TextView(this);
+                av.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
+                GradientDrawable g = new GradientDrawable();
+                g.setShape(GradientDrawable.OVAL);
+                int sum = 0;
+                for (int i = 0; i < raw.length(); i++) {
+                    sum += raw.charAt(i);
+                }
+                g.setColor(MEMBER_AVATAR_COLORS[Math.abs(sum) % MEMBER_AVATAR_COLORS.length]);
+                av.setBackground(g);
+                av.setGravity(Gravity.CENTER);
+                av.setText(raw.isEmpty() ? "?" : raw.substring(0, 1).toUpperCase(Locale.ROOT));
+                av.setTextColor(0xFFFFFFFF);
+                av.setTextSize(16);
+                av.setTypeface(null, Typeface.BOLD);
+                row.addView(av);
+            }
+            LinearLayout mid = new LinearLayout(this);
+            mid.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            mlp.leftMargin = dp(10);
+            mid.setLayoutParams(mlp);
+            TextView name = new TextView(this);
+            name.setText(raw + (users.containsKey(uid) ? "" : " (offline)"));
+            name.setTextColor(0xFFE0E0E0);
+            name.setTextSize(15);
+            name.setTypeface(null, Typeface.BOLD);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            mid.addView(name);
+            TextView preview = new TextView(this);
+            String pv = last.text == null ? "" : last.text.replace("\n", " ");
+            if (last.kind == LINE_PRIVATE && !last.mine) {
+                pv = last.sender + ": " + pv;
+            } else if (last.kind == LINE_PRIVATE && last.mine) {
+                pv = "You: " + pv;
+            }
+            preview.setText(pv);
+            preview.setTextColor(0xFF888888);
+            preview.setTextSize(12);
+            preview.setSingleLine(true);
+            preview.setEllipsize(TextUtils.TruncateAt.END);
+            mid.addView(preview);
+            row.addView(mid);
+            TextView time = new TextView(this);
+            time.setText(formatLineTime(last.time));
+            time.setTextColor(0xFF777777);
+            time.setTextSize(11);
+            row.addView(time);
+
+            row.setOnClickListener(v -> openPrivateChat(uid));
+            row.setOnLongClickListener(v -> {
+                new AlertDialog.Builder(this)
+                        .setTitle(raw)
+                        .setItems(new String[]{"Open Chat", "Clear Chat"}, (d, which) -> {
+                            if (which == 0) {
+                                openPrivateChat(uid);
+                            } else {
+                                privateLines.remove(uid);
+                                refreshPrivateConversationList();
+                            }
+                        })
+                        .show();
+                return true;
+            });
+            privateConvList.addView(row);
+        }
+    }
+
     private void sendChat() {
         if (ttclient == null || !loggedIn) {
             return;
@@ -560,14 +1100,19 @@ public class ServerActivity extends Activity implements
         if (text.isEmpty()) {
             return;
         }
-        if (myChannelId == 0) {
-            appendChat("[chat] Join a channel first");
-            return;
-        }
         TextMessage msg = new TextMessage();
-        msg.nMsgType = TextMsgType.MSGTYPE_CHANNEL;
-        msg.nChannelID = myChannelId;
-        msg.szMessage = text;
+        if (chatMode == 1) {
+            msg.nMsgType = TextMsgType.MSGTYPE_BROADCAST;
+            msg.szMessage = text;
+        } else {
+            if (myChannelId == 0) {
+                appendChat("[chat] Join a channel first");
+                return;
+            }
+            msg.nMsgType = TextMsgType.MSGTYPE_CHANNEL;
+            msg.nChannelID = myChannelId;
+            msg.szMessage = text;
+        }
         int cmdid = ttclient.doTextMessage(msg);
         if (cmdid <= 0) {
             appendChat("[chat] Send failed");
@@ -595,21 +1140,25 @@ public class ServerActivity extends Activity implements
     }
 
     private void startVoice() {
+        if (ttclient == null) {
+            return;
+        }
+        if (!loggedIn) {
+            appendChat("[voice] Connect and join a server first");
+            return;
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO);
             return;
         }
+        initAudioDevices();
         if (deafened) {
             deafened = false;
-            ttclient.setSoundOutputMute(false);
             updateDeafenButton();
         }
-        if (settings.echoCancellation && !duplexMode
-                && (ttclient.getFlags() & ClientFlag.CLIENT_SNDINOUTPUT_DUPLEX) == 0) {
-            initAudioDevices();
-            applyOutputSettings();
-        }
+        ttclient.setSoundOutputMute(false);
+        applyAudioProcessing();
         if ((ttclient.getFlags() & ClientFlag.CLIENT_SNDINPUT_READY) == 0
                 && !ttclient.initSoundInputDevice(inputDeviceId())) {
             appendChat("[voice] Microphone could not start");
@@ -632,13 +1181,9 @@ public class ServerActivity extends Activity implements
                 ttclient.enableVoiceTransmission(false);
             } catch (Throwable ignored) {
             }
-            // In duplex mode the microphone stays open for echo cancellation.
-            // Mute only stops the voice send.
-            if (!duplexMode) {
-                try {
-                    ttclient.closeSoundInputDevice();
-                } catch (Throwable ignored) {
-                }
+            try {
+                ttclient.closeSoundInputDevice();
+            } catch (Throwable ignored) {
             }
         }
         voiceOn = false;
@@ -659,6 +1204,7 @@ public class ServerActivity extends Activity implements
             ttclient.setSoundOutputMute(true);
             playSound("mute_all", "mute_all");
         } else {
+            initAudioDevices();
             ttclient.setSoundOutputMute(false);
             playSound("unmute_all", "mute_all");
         }
@@ -677,14 +1223,402 @@ public class ServerActivity extends Activity implements
         deafenButton.setColorFilter(0xFFFFFFFF);
     }
 
+    private void updateCallButtons() {
+        if (cameraButton != null) {
+            cameraButton.setBackgroundResource(cameraOn
+                    ? R.drawable.bg_round_on : R.drawable.bg_round_off);
+            cameraButton.setColorFilter(cameraOn ? 0xFF202124 : 0xFFFFFFFF);
+        }
+        if (screenButton != null) {
+            screenButton.setBackgroundResource(screenSharing
+                    ? R.drawable.bg_round_on : R.drawable.bg_round_off);
+            screenButton.setColorFilter(screenSharing ? 0xFF202124 : 0xFFFFFFFF);
+        }
+        if (handButton != null) {
+            handButton.setBackgroundResource(handRaised
+                    ? R.drawable.bg_round_on : R.drawable.bg_round_off);
+            handButton.setColorFilter(handRaised ? 0xFF202124 : 0xFFFFFFFF);
+        }
+        if (handStatus != null) {
+            handStatus.setVisibility(handRaised ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    // ---- Camera transmission (SDK video capture, like TeamTalk Android) ----
+
+    private void toggleCamera() {
+        if (ttclient == null) {
+            return;
+        }
+        if (cameraOn) {
+            stopCamera();
+            return;
+        }
+        if (!loggedIn || myChannelId <= 0) {
+            Toast.makeText(this, "Join a channel first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+            return;
+        }
+        startCamera();
+    }
+
+    private void startCamera() {
+        if (ttclient == null || !loggedIn || myChannelId <= 0) {
+            return;
+        }
+        try {
+            Vector<VideoCaptureDevice> devs = new Vector<>();
+            TeamTalkBase.getVideoCaptureDevices(devs);
+            if (devs.isEmpty()) {
+                Toast.makeText(this, "No camera was found for TeamTalk video.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            VideoCaptureDevice dev = devs.get(0);
+            VideoFormat fmt = pickVideoFormat(dev);
+            if (!ttclient.initVideoCaptureDevice(dev.szDeviceID, fmt)) {
+                Toast.makeText(this, "Camera could not start.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            VideoCodec codec = new VideoCodec();
+            codec.nCodec = dk.bearware.Codec.WEBM_VP8_CODEC;
+            if (!ttclient.startVideoCaptureTransmission(codec)) {
+                try {
+                    ttclient.closeVideoCaptureDevice();
+                } catch (Throwable ignored) {
+                }
+                Toast.makeText(this, "Camera send could not start.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            cameraOn = true;
+            CallService.setCameraOn(this, true);
+            appendChat("[camera] Camera is on");
+            updateCallButtons();
+            rebuildMediaPage();
+        } catch (Throwable t) {
+            Toast.makeText(this, "Camera failed: " + t.getMessage(),
+                    Toast.LENGTH_LONG).show();
+            stopCamera();
+        }
+    }
+
+    private void stopCamera() {
+        boolean was = cameraOn;
+        cameraOn = false;
+        if (ttclient != null) {
+            try {
+                if ((ttclient.getFlags() & ClientFlag.CLIENT_TX_VIDEOCAPTURE) != 0) {
+                    ttclient.stopVideoCaptureTransmission();
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                if ((ttclient.getFlags() & ClientFlag.CLIENT_VIDEOCAPTURE_READY) != 0) {
+                    ttclient.closeVideoCaptureDevice();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        CallService.setCameraOn(this, false);
+        if (was) {
+            appendChat("[camera] Camera is off");
+            updateCallButtons();
+            rebuildMediaPage();
+        }
+    }
+
+    private VideoFormat pickVideoFormat(VideoCaptureDevice dev) {
+        boolean portrait = getResources().getConfiguration().orientation
+                != android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        int targetW = portrait ? 480 : 640;
+        int targetH = portrait ? 640 : 480;
+        int targetFps = 15;
+        VideoFormat best = null;
+        int bestScore = Integer.MAX_VALUE;
+        if (dev != null && dev.videoFormats != null) {
+            for (VideoFormat fmt : dev.videoFormats) {
+                if (fmt == null || fmt.picFourCC != FourCC.FOURCC_I420
+                        || fmt.nWidth <= 0 || fmt.nHeight <= 0) {
+                    continue;
+                }
+                int fps = fmt.nFPS_Denominator > 0
+                        ? (fmt.nFPS_Numerator / fmt.nFPS_Denominator) : targetFps;
+                boolean fmtPortrait = fmt.nHeight > fmt.nWidth;
+                int penalty = 0;
+                if (fmtPortrait != portrait) {
+                    penalty += 20000;
+                }
+                if (Math.max(fmt.nWidth, fmt.nHeight) > 640) {
+                    penalty += 10000;
+                }
+                if ((fmt.nWidth % 16) != 0 || (fmt.nHeight % 16) != 0) {
+                    penalty += 200;
+                }
+                int score = penalty + Math.abs(fmt.nWidth - targetW)
+                        + Math.abs(fmt.nHeight - targetH)
+                        + Math.abs(fps - targetFps) * 10;
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = fmt;
+                }
+            }
+        }
+        if (best != null) {
+            return best;
+        }
+        VideoFormat fallback = new VideoFormat();
+        fallback.nWidth = targetW;
+        fallback.nHeight = targetH;
+        fallback.nFPS_Numerator = targetFps;
+        fallback.nFPS_Denominator = 1;
+        fallback.picFourCC = FourCC.FOURCC_I420;
+        return fallback;
+    }
+
+    // ---- Screen sharing (Android MediaProjection to TeamTalk desktop stream) ----
+
+    private void toggleScreenShare() {
+        if (screenSharing) {
+            stopScreenShare();
+            return;
+        }
+        if (ttclient == null || !loggedIn || myChannelId <= 0) {
+            Toast.makeText(this, "Join a channel first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            MediaProjectionManager mpm =
+                    (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+            if (mpm == null) {
+                Toast.makeText(this, "Screen sharing is not available on this phone.",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            startActivityForResult(mpm.createScreenCaptureIntent(), REQ_SCREEN_CAPTURE);
+        } catch (Throwable t) {
+            Toast.makeText(this, "Screen sharing could not start: " + t.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void startScreenShare(int resultCode, Intent data) {
+        try {
+            MediaProjectionManager mpm =
+                    (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+            if (mpm == null) {
+                return;
+            }
+            CallService.setScreenOn(this, true);
+            mediaProjection = mpm.getMediaProjection(resultCode, data);
+            if (mediaProjection == null) {
+                CallService.setScreenOn(this, false);
+                Toast.makeText(this, "Screen sharing could not start.",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            int dw = 640;
+            int dh = Math.max(2, Math.round(dm.heightPixels
+                    * (dw / (float) Math.max(1, dm.widthPixels))));
+            dh &= ~1;
+            screenReader = ImageReader.newInstance(dw, dh, PixelFormat.RGBA_8888, 2);
+            screenReader.setOnImageAvailableListener(this::onScreenFrame, handler);
+            virtualDisplay = mediaProjection.createVirtualDisplay("ColliderTalk",
+                    dw, dh, Math.max(1, dm.densityDpi),
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    screenReader.getSurface(), null, handler);
+            mediaProjection.registerCallback(new MediaProjection.Callback() {
+                @Override
+                public void onStop() {
+                    stopScreenShare();
+                }
+            }, handler);
+            screenSharing = true;
+            lastScreenFrameAt = 0;
+            appendChat("[screen] Screen sharing started");
+            updateCallButtons();
+            rebuildMediaPage();
+        } catch (Throwable t) {
+            stopScreenShare();
+            Toast.makeText(this, "Screen sharing could not start: " + t.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void onScreenFrame(ImageReader reader) {
+        Image img = null;
+        try {
+            img = reader.acquireLatestImage();
+            if (img == null || !screenSharing || ttclient == null) {
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastScreenFrameAt < 200) {
+                return;
+            }
+            lastScreenFrameAt = now;
+            Image.Plane plane = img.getPlanes()[0];
+            java.nio.ByteBuffer buf = plane.getBuffer();
+            int w = img.getWidth();
+            int h = img.getHeight();
+            int pixelStride = plane.getPixelStride();
+            int rowStride = plane.getRowStride();
+            byte[] out = new byte[w * h * 4];
+            buf.rewind();
+            int limit = buf.limit();
+            for (int y = 0; y < h; y++) {
+                int rowStart = y * rowStride;
+                for (int x = 0; x < w; x++) {
+                    int si = rowStart + x * pixelStride;
+                    if (si + 3 >= limit) {
+                        break;
+                    }
+                    int di = (y * w + x) * 4;
+                    // ImageReader gives RGBA. TeamTalk BMP_RGB32 wants BGRA.
+                    out[di] = buf.get(si + 2);
+                    out[di + 1] = buf.get(si + 1);
+                    out[di + 2] = buf.get(si);
+                    out[di + 3] = buf.get(si + 3);
+                }
+            }
+            DesktopWindow dw = new DesktopWindow();
+            dw.nWidth = w;
+            dw.nHeight = h;
+            dw.bmpFormat = BitmapFormat.BMP_RGB32;
+            dw.nBytesPerLine = w * 4;
+            dw.nSessionID = 0;
+            dw.nProtocol = DesktopProtocol.DESKTOPPROTOCOL_ZLIB_1;
+            dw.frameBuffer = out;
+            ttclient.sendDesktopWindow(dw, BitmapFormat.BMP_RGB32);
+        } catch (Throwable ignored) {
+        } finally {
+            if (img != null) {
+                try {
+                    img.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private void stopScreenShare() {
+        boolean was = screenSharing;
+        screenSharing = false;
+        try {
+            if (virtualDisplay != null) {
+                virtualDisplay.release();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (screenReader != null) {
+                screenReader.close();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (mediaProjection != null) {
+                mediaProjection.stop();
+            }
+        } catch (Throwable ignored) {
+        }
+        virtualDisplay = null;
+        screenReader = null;
+        mediaProjection = null;
+        if (ttclient != null && was) {
+            try {
+                ttclient.closeDesktopWindow();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (was) {
+            CallService.setScreenOn(this, false);
+            appendChat("[screen] Screen sharing stopped");
+            updateCallButtons();
+            rebuildMediaPage();
+        }
+    }
+
+    // ---- Raise hand (ColliderTalk clients share it with a CTHAND custom message) ----
+
+    private void toggleHand() {
+        if (ttclient == null || !loggedIn) {
+            return;
+        }
+        if (myChannelId <= 0) {
+            Toast.makeText(this, "Join a channel first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        handRaised = !handRaised;
+        int myId = ttclient.getMyUserID();
+        if (handRaised) {
+            raisedHands.add(myId);
+        } else {
+            raisedHands.remove(myId);
+        }
+        sendHandState(handRaised);
+        appendChat(handRaised ? "[hand] You raised your hand"
+                : "[hand] You lowered your hand");
+        updateCallButtons();
+        rebuildAll();
+    }
+
+    private void sendHandState(boolean raised) {
+        if (ttclient == null || !loggedIn) {
+            return;
+        }
+        int myId = ttclient.getMyUserID();
+        for (User u : new ArrayList<>(users.values())) {
+            if (u.nUserID == myId || !isColliderTalkClient(u)) {
+                continue;
+            }
+            try {
+                TextMessage m = new TextMessage();
+                m.nMsgType = TextMsgType.MSGTYPE_CUSTOM;
+                m.nToUserID = u.nUserID;
+                m.szMessage = HAND_PREFIX + (raised ? "1" : "0");
+                ttclient.doTextMessage(m);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_RECORD_AUDIO && grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            startVoice();
-        } else {
-            appendChat("[voice] Microphone permission is needed to talk");
+        if (requestCode == REQ_RECORD_AUDIO) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startVoice();
+            } else {
+                appendChat("[voice] Microphone permission is needed to talk");
+            }
+        } else if (requestCode == REQ_CAMERA) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startCamera();
+            } else {
+                appendChat("[camera] Camera permission is needed to share your camera");
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SCREEN_CAPTURE) {
+            if (resultCode == RESULT_OK && data != null) {
+                startScreenShare(resultCode, data);
+            }
+        } else if (requestCode == REQ_PICK_UPLOAD) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                uploadPickedFile(data.getData());
+            }
+        } else if (requestCode == REQ_PICK_STREAM) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                startMediaStream(data.getData());
+            }
         }
     }
 
@@ -722,60 +1656,56 @@ public class ServerActivity extends Activity implements
             return;
         }
         int volume = (int) Math.round(SoundLevel.SOUND_VOLUME_DEFAULT * (settings.outputVolume / 100.0));
-        ttclient.setSoundOutputVolume(
-                Math.max(0, Math.min(SoundLevel.SOUND_VOLUME_MAX, volume)));
-        applySoundEffects();
+        try {
+            ttclient.setSoundOutputVolume(
+                    Math.max(0, Math.min(SoundLevel.SOUND_VOLUME_MAX, volume)));
+        } catch (Throwable ignored) {
+        }
     }
 
-    private void applySoundEffects() {
+    /** WebRTC audio processing from the TeamTalk SDK: echo canceller, noise suppression, AGC. */
+    private void applyAudioProcessing() {
         if (ttclient == null) {
             return;
         }
-        SoundDeviceEffects fx = new SoundDeviceEffects();
-        fx.bEnableAGC = settings.agc;
-        fx.bEnableDenoise = settings.denoise;
-        fx.bEnableEchoCancellation = settings.echoCancellation;
         try {
-            ttclient.setSoundDeviceEffects(fx);
+            if (settings.echoCancellation || settings.denoise || settings.agc) {
+                AudioPreprocessor ap = new AudioPreprocessor(
+                        AudioPreprocessorType.WEBRTC_AUDIOPREPROCESSOR, true);
+                ap.webrtc.echocanceller.bEnable = settings.echoCancellation;
+                ap.webrtc.noisesuppression.bEnable = settings.denoise;
+                ap.webrtc.noisesuppression.nLevel = 2;
+                ap.webrtc.gaincontroller2.bEnable = settings.agc;
+                ttclient.setSoundInputPreprocess(ap);
+            } else {
+                ttclient.setSoundInputPreprocess(new AudioPreprocessor());
+            }
         } catch (Throwable ignored) {
         }
     }
 
     /**
-     * Starts the sound output, and with echo cancellation on, the duplex voice device.
-     * The phone's echo canceller works in duplex mode with the voice communication device.
-     * This stops the speaker sound from going back into the microphone when the mic is on.
+     * Starts the sound output with the normal phone speaker, like TeamTalk X and TeamTalk Plus.
+     * Input and output are separate devices. The old duplex voice-call mode stopped the speaker.
      */
     private void initAudioDevices() {
         if (ttclient == null) {
             return;
         }
         try {
-            if (settings.echoCancellation && !duplexMode
-                    && (ttclient.getFlags() & ClientFlag.CLIENT_SNDINOUTPUT_DUPLEX) == 0) {
-                applySoundEffects();
-                boolean ok = ttclient.initSoundDuplexDevices(
-                        SoundDeviceConstants.TT_SOUNDDEVICE_ID_OPENSLES_VOICECOM,
-                        SoundDeviceConstants.TT_SOUNDDEVICE_ID_OPENSLES_VOICECOM);
-                duplexMode = ok;
+            if ((ttclient.getFlags() & ClientFlag.CLIENT_SNDOUTPUT_READY) == 0) {
+                boolean ok = ttclient.initSoundOutputDevice(outputDeviceId());
+                appendChat(ok ? "[voice] Sound output ready"
+                        : "[voice] Sound output could not start");
             }
-            if (!duplexMode && (ttclient.getFlags() & ClientFlag.CLIENT_SNDOUTPUT_READY) == 0) {
-                ttclient.initSoundOutputDevice(outputDeviceId());
-            }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            appendChat("[voice] Sound output error: " + t.getMessage());
         }
+        applyOutputSettings();
     }
 
     private void closeAudio() {
         if (ttclient == null) {
-            return;
-        }
-        if (duplexMode) {
-            try {
-                ttclient.closeSoundDuplexDevices();
-            } catch (Throwable ignored) {
-            }
-            duplexMode = false;
             return;
         }
         try {
@@ -898,9 +1828,49 @@ public class ServerActivity extends Activity implements
     private void rebuildAll() {
         rebuildChannelList();
         rebuildVoiceGrid();
+        if (currentTab == 4) {
+            rebuildMediaPage();
+        } else if (currentTab == 5) {
+            rebuildFilesPage();
+        }
     }
 
-    /** Windows channel sidebar: channel tree with the people in each channel. */
+    /** Coalesces many user-state events into one rebuild. */
+    private void scheduleRebuild() {
+        if (rebuildScheduled) {
+            return;
+        }
+        rebuildScheduled = true;
+        handler.postDelayed(() -> {
+            rebuildScheduled = false;
+            rebuildAll();
+        }, 120);
+    }
+
+    private int countUsersDeep(int channelId) {
+        int n = 0;
+        for (User u : users.values()) {
+            if (u.nChannelID == channelId) {
+                n++;
+            }
+        }
+        for (Channel child : childChannels(channelId)) {
+            n += countUsersDeep(child.nChannelID);
+        }
+        return n;
+    }
+
+    private String channelPopulation(Channel c) {
+        int direct = usersInChannel(c.nChannelID).size();
+        int deep = countUsersDeep(c.nChannelID);
+        int shown = deep > direct ? deep : direct;
+        if (c.nMaxUsers > 0) {
+            return " (" + shown + "/" + c.nMaxUsers + ")";
+        }
+        return " (" + shown + ")";
+    }
+
+    /** TeamTalk Plus style channel browser: back row, users here, child channels with Join. */
     private void rebuildChannelList() {
         if (channelList == null || ttclient == null) {
             return;
@@ -915,89 +1885,195 @@ public class ServerActivity extends Activity implements
             channelList.addView(empty);
             return;
         }
-        int myId = ttclient.getMyUserID();
-        // Keep the channel I am in open, like Windows does.
-        if (myChannelId > 0) {
-            int cid = myChannelId;
-            Set<Integer> guard = new HashSet<>();
-            while (cid > 0 && channels.containsKey(cid) && guard.add(cid)
-                    && guard.size() <= 30) {
-                expandedChannels.add(cid);
-                cid = channels.get(cid).nParentID;
+        int rootId = 0;
+        for (Channel c : rootChannels()) {
+            rootId = c.nChannelID;
+            break;
+        }
+        if (browseChannelId <= 0 || !channels.containsKey(browseChannelId)) {
+            if (myChannelId > 0 && channels.containsKey(myChannelId)) {
+                browseChannelId = myChannelId;
+            } else {
+                browseChannelId = rootId;
             }
         }
-        for (Channel c : rootChannels()) {
-            addChannelNode(c, 0, myId, new HashSet<>());
+        int myId = ttclient.getMyUserID();
+        Channel current = browseChannelId > 0 ? channels.get(browseChannelId) : null;
+
+        if (current == null) {
+            // Root level: list all top channels.
+            for (Channel c : rootChannels()) {
+                addChannelRow(c, myId);
+            }
+            return;
+        }
+
+        if (current.nParentID != 0 && channels.containsKey(current.nParentID)) {
+            addChannelBackRow(current);
+        } else if (browseChannelId != rootId) {
+            addChannelBackRow(current);
+        }
+
+        // Header of the current channel with a Join button when not joined.
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(8), dp(8), dp(8));
+        header.setBackgroundResource(R.drawable.bg_list_item);
+        LinearLayout hMid = new LinearLayout(this);
+        hMid.setOrientation(LinearLayout.VERTICAL);
+        hMid.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView hName = new TextView(this);
+        boolean here = current.nChannelID == myChannelId;
+        hName.setText(channelPrefix(current) + current.szName + "  " + channelPopulation(current));
+        hName.setTextColor(here ? 0xFF00D4AA : 0xFFFFFFFF);
+        hName.setTextSize(15);
+        hName.setTypeface(null, Typeface.BOLD);
+        hMid.addView(hName);
+        if (!TextUtils.isEmpty(current.szTopic)) {
+            TextView hTopic = new TextView(this);
+            hTopic.setText(current.szTopic);
+            hTopic.setTextColor(0xFF888888);
+            hTopic.setTextSize(11);
+            hTopic.setSingleLine(true);
+            hTopic.setEllipsize(TextUtils.TruncateAt.END);
+            hMid.addView(hTopic);
+        }
+        header.addView(hMid);
+        if (!here) {
+            TextView join = new TextView(this);
+            join.setText("Join");
+            join.setTextColor(0xFFFFFFFF);
+            join.setTextSize(12);
+            join.setTypeface(null, Typeface.BOLD);
+            join.setBackgroundResource(R.drawable.bg_btn_accent);
+            join.setPadding(dp(14), dp(6), dp(14), dp(6));
+            join.setOnClickListener(v -> joinChannel(current));
+            header.addView(join);
+        } else {
+            TextView in = new TextView(this);
+            in.setText("Joined");
+            in.setTextColor(0xFF00D4AA);
+            in.setTextSize(11);
+            header.addView(in);
+        }
+        channelList.addView(header);
+
+        List<User> here_users = usersInChannel(current.nChannelID);
+        if (!here_users.isEmpty()) {
+            TextView usersTitle = new TextView(this);
+            usersTitle.setText("People here");
+            usersTitle.setTextColor(0xFF888888);
+            usersTitle.setTextSize(11);
+            usersTitle.setPadding(dp(12), dp(10), dp(12), dp(4));
+            channelList.addView(usersTitle);
+            for (User u : here_users) {
+                addMemberRow(u, 0, myId);
+            }
+        }
+
+        List<Channel> kids = childChannels(current.nChannelID);
+        if (!kids.isEmpty()) {
+            TextView chTitle = new TextView(this);
+            chTitle.setText("Channels");
+            chTitle.setTextColor(0xFF888888);
+            chTitle.setTextSize(11);
+            chTitle.setPadding(dp(12), dp(10), dp(12), dp(4));
+            channelList.addView(chTitle);
+            for (Channel ch : kids) {
+                addChannelRow(ch, myId);
+            }
         }
     }
 
-    private void addChannelNode(Channel c, int depth, int myId, Set<Integer> seen) {
-        if (c == null || depth > 12 || !seen.add(c.nChannelID)) {
-            return;
-        }
-        List<User> members = usersInChannel(c.nChannelID);
-        List<Channel> kids = childChannels(c.nChannelID);
-        boolean topLevel = c.nParentID == 0 || !channels.containsKey(c.nParentID);
-        boolean hasKids = !members.isEmpty() || !kids.isEmpty();
-        // Top-level channels always stay open and have no close arrow.
-        boolean open = topLevel || expandedChannels.contains(c.nChannelID);
-        boolean active = c.nChannelID == myChannelId;
-
+    private void addChannelBackRow(final Channel current) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(32));
-        row.setPadding(dp(2 + depth * 28), dp(4), dp(8), dp(4));
-        row.setBackgroundResource(active ? R.drawable.bg_channel_active : R.drawable.bg_list_item);
-        if (depth > 0) {
-            TextView arrow = new TextView(this);
-            arrow.setLayoutParams(new LinearLayout.LayoutParams(dp(28), dp(32)));
-            arrow.setGravity(Gravity.CENTER);
-            arrow.setTextSize(12);
-            arrow.setTextColor(0xFF888888);
-            arrow.setBackgroundResource(R.drawable.bg_list_item);
-            if (hasKids) {
-                arrow.setText(open ? "\u25BE" : "\u25B8");
-                arrow.setClickable(true);
-                arrow.setFocusable(true);
-                final int cid = c.nChannelID;
-                arrow.setOnClickListener(v -> {
-                    if (!expandedChannels.remove(cid)) {
-                        expandedChannels.add(cid);
-                    }
-                    rebuildChannelList();
-                });
-            } else {
-                arrow.setClickable(false);
-            }
-            row.addView(arrow);
-        }
+        row.setMinimumHeight(dp(44));
+        row.setPadding(dp(12), dp(8), dp(12), dp(8));
+        row.setBackgroundResource(R.drawable.bg_list_item);
+        Channel parent = channels.get(current.nParentID);
+        String label = parent != null ? "\u2190 " + parent.szName : "\u2190 All channels";
         TextView tv = new TextView(this);
-        tv.setText(channelPrefix(c) + c.szName + "  (" + members.size() + ")");
-        tv.setTextSize(13);
-        tv.setTextColor(active ? 0xFF00D4AA : 0xFF888888);
-        if (active) {
-            tv.setTypeface(null, Typeface.BOLD);
-        }
-        tv.setSingleLine(true);
-        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setText(label);
+        tv.setTextColor(0xFF00D4AA);
+        tv.setTextSize(14);
+        tv.setTypeface(null, Typeface.BOLD);
         row.addView(tv);
-        row.setOnClickListener(v -> joinChannel(c));
+        row.setOnClickListener(v -> {
+            browseChannelId = parent != null ? parent.nChannelID : 0;
+            rebuildChannelList();
+        });
+        channelList.addView(row);
+    }
+
+    private void addChannelRow(final Channel c, int myId) {
+        if (c == null) {
+            return;
+        }
+        boolean active = c.nChannelID == myChannelId;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(56));
+        row.setPadding(dp(10), dp(8), dp(8), dp(8));
+        row.setBackgroundResource(active ? R.drawable.bg_channel_active : R.drawable.bg_list_item);
+
+        TextView icon = new TextView(this);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(30), ViewGroup.LayoutParams.WRAP_CONTENT));
+        icon.setGravity(Gravity.CENTER);
+        icon.setText(channelPrefix(c).trim());
+        icon.setTextSize(16);
+        row.addView(icon);
+
+        LinearLayout mid = new LinearLayout(this);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView name = new TextView(this);
+        name.setText(c.szName + channelPopulation(c));
+        name.setTextColor(active ? 0xFF00D4AA : 0xFFE0E0E0);
+        name.setTextSize(14);
+        name.setTypeface(null, Typeface.BOLD);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        mid.addView(name);
+        TextView topic = new TextView(this);
+        topic.setText(TextUtils.isEmpty(c.szTopic) ? "No topic" : c.szTopic);
+        topic.setTextColor(0xFF888888);
+        topic.setTextSize(11);
+        topic.setSingleLine(true);
+        topic.setEllipsize(TextUtils.TruncateAt.END);
+        mid.addView(topic);
+        row.addView(mid);
+
+        TextView join = new TextView(this);
+        join.setText(active ? "Joined" : "Join");
+        join.setTextColor(active ? 0xFF00D4AA : 0xFFFFFFFF);
+        join.setTextSize(12);
+        join.setTypeface(null, Typeface.BOLD);
+        if (!active) {
+            join.setBackgroundResource(R.drawable.bg_btn_accent);
+        }
+        join.setPadding(dp(12), dp(6), dp(12), dp(6));
+        join.setOnClickListener(v -> {
+            if (!active) {
+                joinChannel(c);
+            }
+        });
+        row.addView(join);
+
+        row.setOnClickListener(v -> {
+            browseChannelId = c.nChannelID;
+            rebuildChannelList();
+        });
         row.setOnLongClickListener(v -> {
             showChannelOptions(c);
             return true;
         });
         channelList.addView(row);
-
-        if (!open) {
-            return;
-        }
-        for (User u : members) {
-            addMemberRow(u, depth + 1, myId);
-        }
-        for (Channel ch : kids) {
-            addChannelNode(ch, depth + 1, myId, seen);
-        }
     }
 
     private void addMemberRow(User u, int depth, int myId) {
@@ -1006,19 +2082,21 @@ public class ServerActivity extends Activity implements
         if (raw.isEmpty()) {
             raw = "?";
         }
-        String name = raw + (isMe ? " (you)" : "");
-        boolean talking = (u.uUserState & 1) != 0;
+        boolean hand = raisedHands.contains(u.nUserID) || (isMe && handRaised);
         boolean muted = (u.uUserState & UserState.USERSTATE_MUTE_VOICE) != 0;
+        boolean talking = isMe ? (voiceOn && !deafened)
+                : ((u.uUserState & UserState.USERSTATE_VOICE) != 0);
+        String name = raw + (isMe ? " (you)" : "") + (hand ? "  \u270B" : "");
         String prefix = talking ? "\uD83D\uDD0A " : (muted ? "\uD83D\uDD07 " : "\u2022 ");
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(32));
-        row.setPadding(dp(2 + depth * 28), dp(4), dp(6), dp(4));
+        row.setMinimumHeight(dp(44));
+        row.setPadding(dp(12), dp(4), dp(8), dp(4));
         row.setBackgroundResource(R.drawable.bg_list_item);
 
-        int sz = dp(20);
+        int sz = dp(28);
         Bitmap bmp = memberAvatar(u, raw, isMe);
         if (bmp != null) {
             ImageView iv = new ImageView(this);
@@ -1034,12 +2112,12 @@ public class ServerActivity extends Activity implements
             for (int i = 0; i < raw.length(); i++) {
                 sum += raw.charAt(i);
             }
-            g.setColor(MEMBER_AVATAR_COLORS[sum % MEMBER_AVATAR_COLORS.length]);
+            g.setColor(MEMBER_AVATAR_COLORS[Math.abs(sum) % MEMBER_AVATAR_COLORS.length]);
             av.setBackground(g);
             av.setGravity(Gravity.CENTER);
             av.setText(raw.substring(0, 1).toUpperCase(Locale.ROOT));
             av.setTextColor(0xFFFFFFFF);
-            av.setTextSize(10);
+            av.setTextSize(12);
             av.setTypeface(null, Typeface.BOLD);
             row.addView(av);
         }
@@ -1047,12 +2125,12 @@ public class ServerActivity extends Activity implements
         TextView tv = new TextView(this);
         tv.setText(prefix + name);
         tv.setTextSize(13);
-        tv.setTextColor(isMe ? 0xFF00D4AA : 0xFF888888);
+        tv.setTextColor(isMe ? 0xFF00D4AA : 0xFFCCCCCC);
         tv.setSingleLine(true);
         tv.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.leftMargin = dp(6);
+        lp.leftMargin = dp(8);
         tv.setLayoutParams(lp);
         row.addView(tv);
 
@@ -1063,7 +2141,7 @@ public class ServerActivity extends Activity implements
         if (!isMe) {
             row.setOnClickListener(v -> showUserProperties(u));
             ImageButton msg = new ImageButton(this);
-            int bs = dp(32);
+            int bs = dp(34);
             msg.setLayoutParams(new LinearLayout.LayoutParams(bs, bs));
             msg.setBackgroundResource(R.drawable.bg_list_item);
             msg.setImageResource(R.drawable.ic_chat);
@@ -1125,14 +2203,15 @@ public class ServerActivity extends Activity implements
     }
 
     private Bitmap memberAvatar(User u, String rawName, boolean isMe) {
-        String key = isMe ? "me" : "u:" + Avatars.safeName(u.szUsername == null ? rawName : u.szUsername);
+        String uname = (u != null && !TextUtils.isEmpty(u.szUsername)) ? u.szUsername : rawName;
+        String key = isMe ? "me" : "u:" + Avatars.safeName(uname);
         if (channelAvatars.containsKey(key)) {
             return channelAvatars.get(key);
         }
         Bitmap bmp = null;
         try {
             File f = isMe ? Avatars.profileFile(this)
-                    : Avatars.avatarFile(this, u.szUsername == null ? rawName : u.szUsername);
+                    : Avatars.avatarFile(this, uname);
             if (f.isFile()) {
                 bmp = Avatars.decodeFile(f.getAbsolutePath());
             }
@@ -1142,16 +2221,13 @@ public class ServerActivity extends Activity implements
         return bmp;
     }
 
-    /** Tap a person in the channel list to open a private message, like Windows. */
+    /** Tap a person to open the private chat page, like TeamTalk Plus. */
     private void openPrivateWith(User u) {
         if (ttclient == null || u == null) {
             return;
         }
-        privateTargetId = u.nUserID;
-        if (privateTarget != null) {
-            privateTarget.setText("To: " + displayName(u) + " \u25BE");
-        }
         showTab(3);
+        openPrivateChat(u.nUserID);
     }
 
     private void joinChannel(Channel c) {
@@ -1171,14 +2247,12 @@ public class ServerActivity extends Activity implements
                     .setView(input)
                     .setPositiveButton("Join", (d, w) -> {
                         String pwd = input.getText().toString();
-                        expandedChannels.add(c.nChannelID);
                         setStatus("Joining channel...");
                         ttclient.doJoinChannelByID(c.nChannelID, pwd);
                     })
                     .setNegativeButton("Cancel", null)
                     .show();
         } else {
-            expandedChannels.add(c.nChannelID);
             joinChannelById(c.nChannelID);
         }
     }
@@ -1215,7 +2289,8 @@ public class ServerActivity extends Activity implements
             TextView mode = tile.findViewById(R.id.tileMode);
 
             boolean isMe = u.nUserID == myId;
-            boolean talking = isMe && voiceOn;
+            boolean talking = isMe ? (voiceOn && !deafened)
+                    : ((u.uUserState & UserState.USERSTATE_VOICE) != 0);
             boolean mutedBySettings = !isMe && settings.isVoiceMuted(host, tcpPort, u.szUsername);
             Bitmap avatarBmp = null;
             if (isMe) {
@@ -1232,7 +2307,8 @@ public class ServerActivity extends Activity implements
                     || mutedBySettings) && !isMe;
             boolean mutedUi = userMuted || (isMe && deafened);
 
-            String label = displayName(u);
+            String label = displayName(u)
+                    + ((raisedHands.contains(u.nUserID) || (isMe && handRaised)) ? " \u270B" : "");
             avatar.setText(label.isEmpty() ? "?" : label.substring(0, 1).toUpperCase(Locale.ROOT));
             name.setText(label);
             name.setTextColor(isMe ? 0xFF00D4AA : 0xFFE0E0E0);
@@ -2155,6 +3231,700 @@ public class ServerActivity extends Activity implements
         }
     }
 
+    // ---- Media, Files and Streaming pages (TeamTalk X style) ----
+
+    private void rebuildMediaPage() {
+        if (mediaList == null) {
+            return;
+        }
+        mediaList.removeAllViews();
+        int myId = ttclient != null ? ttclient.getMyUserID() : 0;
+        int shown = 0;
+        if (myChannelId <= 0) {
+            addEmptyView(mediaList, "Join a channel to see active media streams.");
+            return;
+        }
+        List<User> list = usersInChannel(myChannelId);
+        for (User u : list) {
+            boolean isMe = u.nUserID == myId;
+            String name = displayName(u);
+            boolean cam = isMe ? cameraOn
+                    : (u.uUserState & UserState.USERSTATE_VIDEOCAPTURE) != 0;
+            boolean desk = isMe ? screenSharing
+                    : (u.uUserState & UserState.USERSTATE_DESKTOP) != 0;
+            boolean media = isMe ? streamActive
+                    : (u.uUserState & UserState.USERSTATE_MEDIAFILE) != 0;
+            if (cam) {
+                addMediaRow("\uD83C\uDFA5", name, "Camera", isMe, "camera");
+                shown++;
+            }
+            if (desk) {
+                addMediaRow("\uD83D\uDDA5", name, "Screen share", isMe, "screen");
+                shown++;
+            }
+            if (media) {
+                String label = isMe && !TextUtils.isEmpty(streamFileName)
+                        ? "Media: " + streamFileName : "Media stream";
+                addMediaRow("\uD83C\uDFB5", name, label, isMe, "media");
+                shown++;
+            }
+        }
+        if (shown == 0) {
+            addEmptyView(mediaList, "No active streams.\nUse Camera, Share Screen or Streaming to start one.");
+        }
+    }
+
+    private void addEmptyView(LinearLayout parent, String text) {
+        TextView empty = new TextView(this);
+        empty.setText(text);
+        empty.setTextColor(0xFF888888);
+        empty.setTextSize(13);
+        empty.setGravity(Gravity.CENTER);
+        empty.setPadding(dp(24), dp(40), dp(24), dp(40));
+        parent.addView(empty);
+    }
+
+    private void addMediaRow(String iconText, String user, String what, boolean mine,
+                             final String kind) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(56));
+        row.setPadding(dp(12), dp(8), dp(12), dp(8));
+        row.setBackgroundResource(R.drawable.bg_list_item);
+
+        TextView icon = new TextView(this);
+        icon.setText(iconText);
+        icon.setTextSize(20);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(36), ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.addView(icon);
+
+        LinearLayout mid = new LinearLayout(this);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView t1 = new TextView(this);
+        t1.setText(user);
+        t1.setTextColor(0xFFE0E0E0);
+        t1.setTextSize(14);
+        t1.setTypeface(null, Typeface.BOLD);
+        mid.addView(t1);
+        TextView t2 = new TextView(this);
+        t2.setText(what);
+        t2.setTextColor(0xFF00D4AA);
+        t2.setTextSize(12);
+        mid.addView(t2);
+        row.addView(mid);
+
+        if (mine) {
+            TextView stop = new TextView(this);
+            stop.setText("Stop");
+            stop.setTextColor(0xFFFFFFFF);
+            stop.setTextSize(12);
+            stop.setTypeface(null, Typeface.BOLD);
+            stop.setBackgroundResource(R.drawable.bg_btn_red);
+            stop.setPadding(dp(14), dp(6), dp(14), dp(6));
+            stop.setOnClickListener(v -> {
+                if ("camera".equals(kind)) {
+                    stopCamera();
+                } else if ("screen".equals(kind)) {
+                    stopScreenShare();
+                } else {
+                    stopMediaStream(true);
+                }
+            });
+            row.addView(stop);
+        }
+        mediaList.addView(row);
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        if (bytes < 1024 * 1024) {
+            return String.format(Locale.US, "%.1f KB", bytes / 1024.0);
+        }
+        return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    private void refreshRemoteFiles() {
+        if (ttclient == null || !loggedIn || myChannelId <= 0) {
+            remoteFiles.clear();
+            return;
+        }
+        try {
+            RemoteFile[] arr = new RemoteFile[256];
+            for (int i = 0; i < arr.length; i++) {
+                arr[i] = new RemoteFile();
+            }
+            dk.bearware.IntPtr count = new dk.bearware.IntPtr(0);
+            remoteFiles.clear();
+            if (ttclient.getChannelFiles(myChannelId, arr, count)) {
+                int n = Math.min(count.getValue(), arr.length);
+                for (int i = 0; i < n; i++) {
+                    if (arr[i] != null && arr[i].nFileID > 0) {
+                        remoteFiles.put(arr[i].nFileID, arr[i]);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void rebuildFilesPage() {
+        if (filesList == null) {
+            return;
+        }
+        filesList.removeAllViews();
+        if (myChannelId <= 0 || ttclient == null || !loggedIn) {
+            addEmptyView(filesList, "Join a channel to see its files.");
+            return;
+        }
+        // Active transfers with progress bars.
+        for (FileTransfer ft : new ArrayList<>(fileTransfers.values())) {
+            if (ft == null) {
+                continue;
+            }
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(12), dp(8), dp(12), dp(8));
+            row.setBackgroundResource(R.drawable.bg_list_item);
+            TextView title = new TextView(this);
+            title.setText((ft.bInbound ? "\u2B07 " : "\u2B06 ") + ft.szRemoteFileName);
+            title.setTextColor(0xFFE0E0E0);
+            title.setTextSize(13);
+            title.setTypeface(null, Typeface.BOLD);
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(title);
+            ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(100);
+            int pct = ft.nFileSize > 0
+                    ? (int) Math.min(100, ft.nTransferred * 100 / ft.nFileSize) : 0;
+            bar.setProgress(pct);
+            row.addView(bar);
+            TextView info = new TextView(this);
+            String state;
+            if (ft.nStatus == FileTransferStatus.FILETRANSFER_ACTIVE) {
+                state = pct + "%  " + formatBytes(ft.nTransferred) + " / "
+                        + formatBytes(ft.nFileSize);
+            } else if (ft.nStatus == FileTransferStatus.FILETRANSFER_FINISHED) {
+                state = "Done";
+            } else {
+                state = "Failed / stopped";
+            }
+            info.setText(state);
+            info.setTextColor(0xFF888888);
+            info.setTextSize(11);
+            row.addView(info);
+            if (ft.nStatus == FileTransferStatus.FILETRANSFER_ACTIVE) {
+                TextView cancel = new TextView(this);
+                cancel.setText("Cancel");
+                cancel.setTextColor(0xFFEA4335);
+                cancel.setTextSize(11);
+                cancel.setOnClickListener(v -> {
+                    try {
+                        ttclient.cancelFileTransfer(ft.nTransferID);
+                    } catch (Throwable ignored) {
+                    }
+                });
+                row.addView(cancel);
+            }
+            filesList.addView(row);
+        }
+        // Remote files in this channel, filtered by search.
+        boolean any = false;
+        for (final RemoteFile rf : remoteFiles.values()) {
+            if (rf == null) {
+                continue;
+            }
+            if (!filesQuery.isEmpty()
+                    && (rf.szFileName == null
+                    || !rf.szFileName.toLowerCase(Locale.ROOT).contains(filesQuery))) {
+                continue;
+            }
+            any = true;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(52));
+            row.setPadding(dp(12), dp(8), dp(12), dp(8));
+            row.setBackgroundResource(R.drawable.bg_list_item);
+            TextView icon = new TextView(this);
+            icon.setText("\uD83D\uDCC4");
+            icon.setTextSize(18);
+            icon.setLayoutParams(new LinearLayout.LayoutParams(dp(34), ViewGroup.LayoutParams.WRAP_CONTENT));
+            row.addView(icon);
+            LinearLayout mid = new LinearLayout(this);
+            mid.setOrientation(LinearLayout.VERTICAL);
+            mid.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView name = new TextView(this);
+            name.setText(rf.szFileName);
+            name.setTextColor(0xFFE0E0E0);
+            name.setTextSize(14);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            mid.addView(name);
+            TextView sub = new TextView(this);
+            sub.setText(formatBytes(rf.nFileSize)
+                    + (TextUtils.isEmpty(rf.szUsername) ? "" : "  \u2022  " + rf.szUsername));
+            sub.setTextColor(0xFF888888);
+            sub.setTextSize(11);
+            mid.addView(sub);
+            row.addView(mid);
+            row.setOnClickListener(v -> downloadRemoteFile(rf));
+            row.setOnLongClickListener(v -> {
+                new AlertDialog.Builder(this)
+                        .setTitle(rf.szFileName)
+                        .setItems(new String[]{"Download", "Delete from server"}, (d, which) -> {
+                            if (which == 0) {
+                                downloadRemoteFile(rf);
+                            } else {
+                                confirmDeleteRemoteFile(rf);
+                            }
+                        })
+                        .show();
+                return true;
+            });
+            filesList.addView(row);
+        }
+        if (!any) {
+            TextView empty = new TextView(this);
+            empty.setText(filesQuery.isEmpty()
+                    ? "No files in this channel yet.\nTap Upload to send one."
+                    : "No files match your search.");
+            empty.setTextColor(0xFF888888);
+            empty.setTextSize(13);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(24), dp(30), dp(24), dp(30));
+            filesList.addView(empty);
+        }
+    }
+
+    private void confirmDeleteRemoteFile(final RemoteFile rf) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete " + rf.szFileName + "?")
+                .setMessage("This removes the file for everyone in the channel.")
+                .setPositiveButton("Delete", (d, w) -> {
+                    try {
+                        if (ttclient != null) {
+                            ttclient.doDeleteFile(myChannelId, rf.nFileID);
+                        }
+                    } catch (Throwable t) {
+                        Toast.makeText(this, "Delete failed", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void downloadRemoteFile(RemoteFile rf) {
+        if (ttclient == null || myChannelId <= 0) {
+            return;
+        }
+        try {
+            File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null) {
+                dir = getFilesDir();
+            }
+            if (!dir.exists()) {
+                dir.mkdirs();
+            }
+            String safe = rf.szFileName == null ? "file" : rf.szFileName;
+            File out = new File(dir, safe);
+            int cmdid = ttclient.doRecvFile(myChannelId, rf.nFileID, out.getAbsolutePath());
+            if (cmdid <= 0) {
+                Toast.makeText(this, "Download could not start", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Downloading " + safe, Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable t) {
+            Toast.makeText(this, "Download failed: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void pickUploadFile() {
+        if (ttclient == null || !loggedIn || myChannelId <= 0) {
+            Toast.makeText(this, "Join a channel first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_PICK_UPLOAD);
+        } catch (Throwable t) {
+            Toast.makeText(this, "File picker failed: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private String queryDisplayName(Uri uri) {
+        String name = null;
+        android.database.Cursor c = null;
+        try {
+            c = getContentResolver().query(uri, null, null, null, null);
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    name = c.getString(idx);
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) {
+                try {
+                    c.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (TextUtils.isEmpty(name)) {
+            name = uri.getLastPathSegment();
+        }
+        if (TextUtils.isEmpty(name)) {
+            name = "file";
+        }
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        return name.replace('\\', '_').replace('/', '_');
+    }
+
+    private String copyUriToCache(Uri uri, String subdir, String name) throws Exception {
+        File dir = new File(getCacheDir(), subdir);
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        File out = new File(dir, name);
+        InputStream in = getContentResolver().openInputStream(uri);
+        if (in == null) {
+            throw new Exception("Cannot open file");
+        }
+        FileOutputStream fos = new FileOutputStream(out);
+        try {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                fos.write(buf, 0, n);
+            }
+        } finally {
+            try {
+                fos.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                in.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        return out.getAbsolutePath();
+    }
+
+    private void uploadPickedFile(Uri uri) {
+        if (ttclient == null || myChannelId <= 0) {
+            return;
+        }
+        try {
+            String name = queryDisplayName(uri);
+            String path = copyUriToCache(uri, "upload", name);
+            int cmdid = ttclient.doSendFile(myChannelId, path);
+            if (cmdid <= 0) {
+                Toast.makeText(this, "Upload could not start", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Uploading " + name, Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable t) {
+            Toast.makeText(this, "Upload failed: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    public void onCmdFileNew(RemoteFile remfile) {
+        if (remfile != null && remfile.nFileID > 0) {
+            remoteFiles.put(remfile.nFileID, remfile);
+            if (currentTab == 5) {
+                rebuildFilesPage();
+            }
+        }
+    }
+
+    @Override
+    public void onCmdFileRemove(RemoteFile remfile) {
+        if (remfile != null) {
+            remoteFiles.remove(remfile.nFileID);
+            if (currentTab == 5) {
+                rebuildFilesPage();
+            }
+        }
+    }
+
+    @Override
+    public void onFileTransfer(FileTransfer ft) {
+        if (ft == null) {
+            return;
+        }
+        if (ft.nStatus == FileTransferStatus.FILETRANSFER_FINISHED
+                || ft.nStatus == FileTransferStatus.FILETRANSFER_ERROR
+                || ft.nStatus == FileTransferStatus.FILETRANSFER_CLOSED) {
+            if (ft.nStatus == FileTransferStatus.FILETRANSFER_FINISHED) {
+                appendChat(ft.bInbound
+                        ? "[files] Downloaded " + ft.szRemoteFileName
+                        : "[files] Uploaded " + ft.szRemoteFileName);
+            }
+            if (ft.nStatus != FileTransferStatus.FILETRANSFER_FINISHED) {
+                fileTransfers.remove(ft.nTransferID);
+            } else {
+                fileTransfers.put(ft.nTransferID, ft);
+            }
+        } else {
+            fileTransfers.put(ft.nTransferID, ft);
+        }
+        if (currentTab == 5) {
+            rebuildFilesPage();
+        }
+    }
+
+    // ---- Streaming tab (TeamTalk X style media file player) ----
+
+    private void rebuildStreamPage() {
+        if (streamBox == null) {
+            return;
+        }
+        streamBox.removeAllViews();
+        TextView file = new TextView(this);
+        file.setText(streamActive ? "Playing: " + streamFileName
+                : (streamPath == null ? "No media file selected." : "Selected: " + streamFileName));
+        file.setTextColor(0xFFE0E0E0);
+        file.setTextSize(14);
+        file.setTypeface(null, Typeface.BOLD);
+        file.setPadding(dp(4), dp(4), dp(4), dp(8));
+        streamBox.addView(file);
+
+        TextView choose = new TextView(this);
+        choose.setText(streamActive ? "Change File" : "Choose File");
+        choose.setTextColor(0xFFFFFFFF);
+        choose.setTextSize(13);
+        choose.setTypeface(null, Typeface.BOLD);
+        choose.setGravity(Gravity.CENTER);
+        choose.setBackgroundResource(R.drawable.bg_btn_accent);
+        choose.setPadding(dp(12), dp(10), dp(12), dp(10));
+        choose.setOnClickListener(v -> pickStreamFile());
+        streamBox.addView(choose);
+
+        if (!streamActive) {
+            streamPosText = null;
+            TextView hint = new TextView(this);
+            hint.setText("Stream an audio or video file to your channel.\nOthers hear it and can see the video.");
+            hint.setTextColor(0xFF888888);
+            hint.setTextSize(12);
+            hint.setPadding(dp(4), dp(16), dp(4), dp(4));
+            streamBox.addView(hint);
+            return;
+        }
+
+        streamPosText = new TextView(this);
+        streamPosText.setText(formatStreamPosition(currentStreamPosMs()));
+        streamPosText.setTextColor(0xFF00D4AA);
+        streamPosText.setTextSize(22);
+        streamPosText.setTypeface(null, Typeface.BOLD);
+        streamPosText.setGravity(Gravity.CENTER);
+        streamPosText.setPadding(dp(4), dp(18), dp(4), dp(12));
+        streamBox.addView(streamPosText);
+
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        controls.setGravity(Gravity.CENTER);
+        streamBox.addView(controls);
+
+        TextView back = new TextView(this);
+        back.setText("-10s");
+        styleStreamButton(back);
+        back.setOnClickListener(v -> seekStream(-10000));
+        controls.addView(back);
+
+        TextView pause = new TextView(this);
+        pause.setText(streamPaused ? "Resume" : "Pause");
+        styleStreamButton(pause);
+        pause.setOnClickListener(v -> toggleStreamPause());
+        controls.addView(pause);
+
+        TextView fwd = new TextView(this);
+        fwd.setText("+10s");
+        styleStreamButton(fwd);
+        fwd.setOnClickListener(v -> seekStream(10000));
+        controls.addView(fwd);
+
+        TextView stop = new TextView(this);
+        stop.setText("Stop");
+        stop.setTextColor(0xFFFFFFFF);
+        stop.setTextSize(13);
+        stop.setTypeface(null, Typeface.BOLD);
+        stop.setGravity(Gravity.CENTER);
+        stop.setBackgroundResource(R.drawable.bg_btn_red);
+        stop.setPadding(dp(18), dp(10), dp(18), dp(10));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(14);
+        slp.gravity = Gravity.CENTER_HORIZONTAL;
+        stop.setLayoutParams(slp);
+        stop.setOnClickListener(v -> stopMediaStream(true));
+        streamBox.addView(stop);
+    }
+
+    private void styleStreamButton(TextView tv) {
+        tv.setTextColor(0xFFFFFFFF);
+        tv.setTextSize(13);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setBackgroundResource(R.drawable.bg_btn_tertiary);
+        tv.setPadding(dp(18), dp(10), dp(18), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(4);
+        lp.rightMargin = dp(4);
+        tv.setLayoutParams(lp);
+    }
+
+    private void pickStreamFile() {
+        if (ttclient == null || !loggedIn || myChannelId <= 0) {
+            Toast.makeText(this, "Join a channel first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_PICK_STREAM);
+        } catch (Throwable t) {
+            Toast.makeText(this, "File picker failed: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private VideoCodec streamVideoCodec() {
+        VideoCodec vc = new VideoCodec();
+        vc.nCodec = dk.bearware.Codec.WEBM_VP8_CODEC;
+        try {
+            if (vc.webm_vp8 != null) {
+                vc.webm_vp8.nRcTargetBitrate = 500000;
+            }
+        } catch (Throwable ignored) {
+        }
+        return vc;
+    }
+
+    private void startMediaStream(Uri uri) {
+        if (ttclient == null || myChannelId <= 0) {
+            return;
+        }
+        try {
+            if (streamActive) {
+                stopMediaStream(false);
+            }
+            String name = queryDisplayName(uri);
+            String path = copyUriToCache(uri, "stream", name);
+            MediaFilePlayback mpb = new MediaFilePlayback();
+            mpb.bPaused = false;
+            mpb.uOffsetMSec = 0;
+            boolean ok = ttclient.startStreamingMediaFileToChannel(
+                    path, mpb, streamVideoCodec());
+            if (!ok) {
+                Toast.makeText(this, "Could not play this file.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            streamPath = path;
+            streamFileName = name;
+            streamActive = true;
+            streamPaused = false;
+            streamStartPosMs = 0;
+            streamBaseWallMs = SystemClock.elapsedRealtime();
+            appendChat("[stream] Streaming " + name);
+            handler.removeCallbacks(streamTick);
+            handler.post(streamTick);
+            rebuildStreamPage();
+            rebuildMediaPage();
+        } catch (Throwable t) {
+            Toast.makeText(this, "Stream failed: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private long currentStreamPosMs() {
+        if (!streamActive) {
+            return 0;
+        }
+        if (streamPaused) {
+            return streamStartPosMs;
+        }
+        return streamStartPosMs + Math.max(0, SystemClock.elapsedRealtime() - streamBaseWallMs);
+    }
+
+    private static String formatStreamPosition(long ms) {
+        long sec = Math.max(0, ms / 1000);
+        long h = sec / 3600;
+        long m = (sec % 3600) / 60;
+        long s = sec % 60;
+        if (h > 0) {
+            return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
+        }
+        return String.format(Locale.US, "%d:%02d", m, s);
+    }
+
+    private void toggleStreamPause() {
+        if (!streamActive || ttclient == null) {
+            return;
+        }
+        long pos = currentStreamPosMs();
+        streamStartPosMs = pos;
+        streamBaseWallMs = SystemClock.elapsedRealtime();
+        streamPaused = !streamPaused;
+        MediaFilePlayback mpb = new MediaFilePlayback();
+        mpb.bPaused = streamPaused;
+        mpb.uOffsetMSec = MediaFilePlaybackConstants.TT_MEDIAPLAYBACK_OFFSET_IGNORE;
+        try {
+            ttclient.updateStreamingMediaFileToChannel(mpb, streamVideoCodec());
+        } catch (Throwable ignored) {
+        }
+        rebuildStreamPage();
+    }
+
+    private void seekStream(long deltaMs) {
+        if (!streamActive || ttclient == null) {
+            return;
+        }
+        long target = Math.max(0, currentStreamPosMs() + deltaMs);
+        streamStartPosMs = target;
+        streamBaseWallMs = SystemClock.elapsedRealtime();
+        MediaFilePlayback mpb = new MediaFilePlayback();
+        mpb.bPaused = streamPaused;
+        mpb.uOffsetMSec = (int) Math.min(Integer.MAX_VALUE, target);
+        try {
+            ttclient.updateStreamingMediaFileToChannel(mpb, streamVideoCodec());
+        } catch (Throwable ignored) {
+        }
+        if (streamPosText != null) {
+            streamPosText.setText(formatStreamPosition(target));
+        }
+    }
+
+    private void stopMediaStream(boolean updateUi) {
+        boolean was = streamActive;
+        streamActive = false;
+        streamPaused = false;
+        handler.removeCallbacks(streamTick);
+        if (ttclient != null && was) {
+            try {
+                ttclient.stopStreamingMediaFileToChannel();
+            } catch (Throwable ignored) {
+            }
+        }
+        streamStartPosMs = 0;
+        if (was && updateUi) {
+            appendChat("[stream] Streaming stopped");
+            rebuildStreamPage();
+            rebuildMediaPage();
+        }
+    }
+
     // ---- TeamTalk event callbacks (called on the main thread by pollEvents) ----
 
     @Override
@@ -2180,12 +3950,20 @@ public class ServerActivity extends Activity implements
 
     @Override
     public void onConnectionLost() {
+        stopCamera();
+        stopScreenShare();
+        stopMediaStream(true);
         stopVoice();
         closeAudio();
         loggedIn = false;
         myChannelId = 0;
+        handRaised = false;
+        raisedHands.clear();
+        updateCallButtons();
         users.clear();
         channels.clear();
+        remoteFiles.clear();
+        fileTransfers.clear();
         rebuildAll();
         appendChat("[error] Connection lost");
         playSound("connection_lost", "connection_lost");
@@ -2204,6 +3982,16 @@ public class ServerActivity extends Activity implements
             myUserRights = account.uUserRights;
         }
         CallService.update(this, serverLabel);
+        initAudioDevices();
+        applyOutputSettings();
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+            }
+        } catch (Throwable ignored) {
+        }
         appendChat("[status] Logged in");
         playSound("login", "login");
         speakEvent("Connected to server");
@@ -2237,25 +4025,27 @@ public class ServerActivity extends Activity implements
                 && isColliderTalkClient(user)) {
             sendProfilePictureTo(user, true);
         }
-        rebuildAll();
+        scheduleRebuild();
     }
 
     @Override
     public void onCmdUserLoggedOut(User user) {
         users.remove(user.nUserID);
-        if (user.nUserID == privateTargetId) {
-            privateTargetId = -1;
-            if (privateTarget != null) {
-                privateTarget.setText("To: Select user \u25BE");
+        raisedHands.remove(user.nUserID);
+        if (currentTab == 3) {
+            if (privateChatOpen) {
+                refreshPrivateChat();
+            } else {
+                refreshPrivateConversationList();
             }
         }
-        rebuildAll();
+        scheduleRebuild();
     }
 
     @Override
     public void onCmdUserUpdate(User user) {
         users.put(user.nUserID, user);
-        rebuildAll();
+        scheduleRebuild();
     }
 
     @Override
@@ -2264,9 +4054,14 @@ public class ServerActivity extends Activity implements
         boolean me = user.nUserID == ttclient.getMyUserID();
         if (me) {
             myChannelId = user.nChannelID;
+            browseChannelId = user.nChannelID;
             setStatus("");
+            handRaised = false;
+            raisedHands.clear();
+            updateCallButtons();
             initAudioDevices();
             applyOutputSettings();
+            refreshRemoteFiles();
             if (settings.deafen && !deafened) {
                 deafened = true;
                 ttclient.setSoundOutputMute(true);
@@ -2291,10 +4086,13 @@ public class ServerActivity extends Activity implements
             speakEvent(displayName(user) + " joined the channel");
             if (isColliderTalkClient(user)) {
                 sendProfilePictureTo(user, true);
+                if (handRaised) {
+                    sendHandState(true);
+                }
             }
         }
         applyUserMutes();
-        rebuildAll();
+        scheduleRebuild();
     }
 
     @Override
@@ -2302,12 +4100,16 @@ public class ServerActivity extends Activity implements
         users.put(user.nUserID, user);
         if (user.nUserID == ttclient.getMyUserID()) {
             myChannelId = 0;
+            handRaised = false;
+            raisedHands.clear();
+            updateCallButtons();
         } else if (channelId == myChannelId) {
+            raisedHands.remove(user.nUserID);
             appendChat("[status] " + displayName(user) + " left the channel");
             playSound("leave_channel", "user_left");
             speakEvent(displayName(user) + " left the channel");
         }
-        rebuildAll();
+        scheduleRebuild();
     }
 
     @Override
@@ -2319,21 +4121,50 @@ public class ServerActivity extends Activity implements
             handleProfileChunk(msg, msg.szMessage);
             return;
         }
+        int myId = ttclient != null ? ttclient.getMyUserID() : 0;
+        boolean mine = msg.nFromUserID == myId;
         String name;
-        if (msg.nFromUserID == ttclient.getMyUserID()) {
+        if (mine) {
             name = "You";
         } else {
             User u = users.get(msg.nFromUserID);
             name = u != null ? displayName(u)
                     : (!TextUtils.isEmpty(msg.szFromUsername) ? msg.szFromUsername : "#" + msg.nFromUserID);
         }
+        if (msg.nMsgType == TextMsgType.MSGTYPE_CUSTOM) {
+            if (msg.szMessage.startsWith(HAND_PREFIX) && !mine) {
+                boolean raised = msg.szMessage.endsWith("1");
+                if (raised) {
+                    raisedHands.add(msg.nFromUserID);
+                } else {
+                    raisedHands.remove(msg.nFromUserID);
+                }
+                scheduleRebuild();
+            }
+            return;
+        }
+        long now = System.currentTimeMillis();
         if (msg.nMsgType == TextMsgType.MSGTYPE_USER) {
-            appendPrivate("[private] " + name + ": " + msg.szMessage);
-            playSound("private_message", "private_message");
-            speakEvent("Private message from " + name);
+            int uid = mine ? msg.nToUserID : msg.nFromUserID;
+            if (uid <= 0) {
+                uid = msg.nFromUserID;
+            }
+            addPrivateLine(uid, new ChatLine(LINE_PRIVATE, mine, name, msg.szMessage, now,
+                    msg.nFromUserID));
+            if (!mine) {
+                playSound("private_message", "private_message");
+                speakEvent("Private message from " + name);
+            }
+        } else if (msg.nMsgType == TextMsgType.MSGTYPE_BROADCAST) {
+            addGlobalLine(new ChatLine(LINE_BROADCAST, mine, name, msg.szMessage, now,
+                    msg.nFromUserID));
+            if (!mine) {
+                playSound("channel_message", "channel_message");
+            }
         } else {
-            appendChat(name + ": " + msg.szMessage);
-            if (msg.nFromUserID != ttclient.getMyUserID()) {
+            addChannelLine(new ChatLine(LINE_CHANNEL, mine, name, msg.szMessage, now,
+                    msg.nFromUserID));
+            if (!mine) {
                 playSound("channel_message", "channel_message");
             }
         }
@@ -2342,19 +4173,22 @@ public class ServerActivity extends Activity implements
     @Override
     public void onCmdChannelNew(Channel channel) {
         channels.put(channel.nChannelID, channel);
-        rebuildChannelList();
+        scheduleRebuild();
     }
 
     @Override
     public void onCmdChannelUpdate(Channel channel) {
         channels.put(channel.nChannelID, channel);
-        rebuildChannelList();
+        scheduleRebuild();
     }
 
     @Override
     public void onCmdChannelRemove(Channel channel) {
         channels.remove(channel.nChannelID);
-        rebuildChannelList();
+        if (browseChannelId == channel.nChannelID) {
+            browseChannelId = channel.nParentID;
+        }
+        scheduleRebuild();
     }
 
     @Override
@@ -2369,6 +4203,9 @@ public class ServerActivity extends Activity implements
     @Override
     public void onUserStateChange(User user) {
         users.put(user.nUserID, user);
-        rebuildAll();
+        if (!users.containsKey(user.nUserID)) {
+            return;
+        }
+        scheduleRebuild();
     }
 }
