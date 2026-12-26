@@ -4088,6 +4088,17 @@ public class ServerActivity extends Activity implements
         playSound("login", "login");
         speakEvent("Connected to server");
         try {
+            List<String> paused = MonitorManager.get(this)
+                    .pauseConflicts(host, tcpPort, username);
+            if (!paused.isEmpty()) {
+                String names = TextUtils.join(", ", paused);
+                appendChat("[monitor] " + names + " paused while you are connected (same account).");
+                Toast.makeText(this, "Monitor paused while connected: " + names
+                        + " (same account).", Toast.LENGTH_LONG).show();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
             ttclient.doChangeStatus(settings.statusMode,
                     settings.statusMessage == null ? "" : settings.statusMessage);
         } catch (Throwable ignored) {
@@ -4110,6 +4121,10 @@ public class ServerActivity extends Activity implements
         wantCall = false;
         handler.removeCallbacks(reconnectTick);
         CallService.stop(this);
+        try {
+            MonitorManager.get(this).resumePaused();
+        } catch (Throwable ignored) {
+        }
         setStatus("Logged out");
         playSound("logout", "logout");
     }

@@ -137,7 +137,6 @@ public class MainActivity extends Activity {
 
         store = new ServerStore(this);
         settings = new SettingsStore(this);
-        DefaultSettings.installIfNeeded(this, store, settings);
         settingsContent = findViewById(R.id.settingsContent);
         settingsUi = new SettingsUi(this, settingsContent, settings);
         serverCards = findViewById(R.id.serverCards);
@@ -221,6 +220,66 @@ public class MainActivity extends Activity {
         monitors.autoStart();
 
         showTab(1);
+        checkTeamTalkApp();
+    }
+
+    private static final int REQ_TT_FILE = 9201;
+    private static final String TT_TRANSFER_PREFS = "collidertalk_tt_transfer";
+
+    private boolean isTeamTalkAppInstalled() {
+        try {
+            getPackageManager().getPackageInfo("dk.bearware.gui", 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Asks once if the user wants to move servers from the TeamTalk app. */
+    private void checkTeamTalkApp() {
+        android.content.SharedPreferences prefs =
+                getSharedPreferences(TT_TRANSFER_PREFS, MODE_PRIVATE);
+        if (prefs.getBoolean("asked", false)) {
+            return;
+        }
+        if (!isTeamTalkAppInstalled()) {
+            return;
+        }
+        prefs.edit().putBoolean("asked", true).apply();
+        showTeamTalkTransfer();
+    }
+
+    /** Shows the TeamTalk server transfer steps and a file picker button. */
+    public void showTeamTalkTransfer() {
+        new AlertDialog.Builder(this)
+                .setTitle("TeamTalk app found")
+                .setMessage("Do you want to move your TeamTalk servers to ColliderTalk?\n\n"
+                        + "1. Open TeamTalk.\n"
+                        + "2. On the Server List, tap the menu (3 dots).\n"
+                        + "3. Tap Export server list. TeamTalk saves tt5servers.tt in Downloads.\n"
+                        + "4. Come back here and tap Choose file.")
+                .setPositiveButton("Choose file", (d, w) -> pickTtFile())
+                .setNegativeButton("Not now", null)
+                .show();
+    }
+
+    private void pickTtFile() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            if (Build.VERSION.SDK_INT >= 29) {
+                try {
+                    i.putExtra("android.provider.extra.INITIAL_URI",
+                            android.net.Uri.parse(
+                                    "content://com.android.providers.downloads.documents/root/downloads"));
+                } catch (Throwable ignored) {
+                }
+            }
+            startActivityForResult(i, REQ_TT_FILE);
+        } catch (Throwable t) {
+            Toast.makeText(this, "File picker failed: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override
@@ -298,6 +357,28 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_TT_FILE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                TtFileImporter.Result r = TtFileImporter.importUri(this, data.getData(), store);
+                refreshServers();
+                if (r.added == 0 && r.updated == 0) {
+                    new AlertDialog.Builder(this)
+                            .setTitle("Transfer from TeamTalk")
+                            .setMessage(r.error.isEmpty()
+                                    ? "No servers were found in this file." : r.error)
+                            .setPositiveButton("OK", null)
+                            .show();
+                } else {
+                    new AlertDialog.Builder(this)
+                            .setTitle("Transfer complete")
+                            .setMessage("Added " + r.added + " servers. Updated "
+                                    + r.updated + " servers.")
+                            .setPositiveButton("OK", null)
+                            .show();
+                }
+            }
+            return;
+        }
         if (settingsUi != null) {
             settingsUi.onActivityResult(requestCode, resultCode, data);
         }

@@ -58,10 +58,31 @@ The server screen still uses the ColliderTalk dark theme from Windows:
   into the TeamTalk channel. Type commands in the bot's channel or in private
   chat: `p <song>`, `q`, `n`, `s`, `b`, `v <0-100>`, `help`.
 
+## Transfer from TeamTalk
+
+If the TeamTalk app is on the phone, ColliderTalk asks if you want to move your
+servers over. ColliderTalk cannot read the private data of another app, so the
+TeamTalk app must export its server list first:
+
+1. Open TeamTalk, then open the Server List.
+2. Tap the menu (3 dots) and tap **Export server list**. TeamTalk saves
+   `tt5servers.tt` in Downloads.
+3. In ColliderTalk, tap **Choose file** (or **Settings > Transfer from TeamTalk**)
+   and pick `tt5servers.tt`. The servers are added to **Saved Servers**.
+
 ## Not in this build yet
 
 - Record button; encryption (TLS) UI for the main server screen; voice effects;
-  TT file import; desktop view; DJ mode and Premium features of Parekoy.
+  desktop view; DJ mode and Premium features of Parekoy.
+
+## Monitor and your own login
+
+Many TeamTalk servers allow only one login per username. If a monitor uses the
+same server and the same username as you, the server logs off one of them.
+ColliderTalk now pauses that monitor while you are connected and starts it again
+when you leave. For both to stay online at the same time, give the monitor its
+own TeamTalk account (or a guest login with empty username and password), or ask
+the server owner to turn on **User can log in multiple times**.
 
 ## Shared transport library
 

@@ -5,6 +5,5 @@
 /local.properties
 /app/libs/TeamTalk5.jar
 /app/src/main/jniLibs/
-/app/src/main/assets/default_settings.json
 *.iml
 captures/

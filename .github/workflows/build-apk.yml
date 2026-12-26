@@ -107,18 +107,6 @@ jobs:
             echo "KEY_ALIAS=collidertalk"
           } >> local.properties
 
-      - name: Write Windows default settings
-        env:
-          CT_DEFAULT_SETTINGS: ${{ secrets.COLLIDERTALK_DEFAULT_SETTINGS }}
-        run: |
-          if [ -n "$CT_DEFAULT_SETTINGS" ]; then
-            mkdir -p app/src/main/assets
-            printf '%s' "$CT_DEFAULT_SETTINGS" > app/src/main/assets/default_settings.json
-            echo "Default settings asset written ($(wc -c < app/src/main/assets/default_settings.json) bytes)"
-          else
-            echo "No default settings secret found"
-          fi
-
       - name: Build debug APK
         run: |
           chmod +x gradlew

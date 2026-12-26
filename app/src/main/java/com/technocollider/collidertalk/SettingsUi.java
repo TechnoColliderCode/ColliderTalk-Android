@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -175,6 +176,7 @@ public class SettingsUi {
                 {"Help", "How to use ColliderTalk"},
                 {"About", "Version information"},
                 {"Background Call", "Keep the call on when the app is in the background"},
+                {"Transfer from TeamTalk", "Move your TeamTalk servers to ColliderTalk"},
         };
         // Colored menu icons, like TeamTalk X settings.
         int[] iconRes = {
@@ -189,11 +191,12 @@ public class SettingsUi {
                 R.drawable.ic_set_help,
                 R.drawable.ic_set_info,
                 R.drawable.ic_set_monitor,
+                R.drawable.ic_set_monitor,
         };
         int[] iconColor = {
                 0xFF4CAF50, 0xFF2196F3, 0xFFFF9800, 0xFF9C27B0, 0xFFF44336,
                 0xFF00BCD4, 0xFFE91E63, 0xFF3F51B5, 0xFFFFC107, 0xFF009688,
-                0xFF4CAF50,
+                0xFF4CAF50, 0xFF2196F3,
         };
         for (int i = 0; i < items.length; i++) {
             final int index = i;
@@ -276,6 +279,9 @@ public class SettingsUi {
                 break;
             case 10:
                 showBackgroundCall();
+                break;
+            case 11:
+                activity.showTeamTalkTransfer();
                 break;
             default:
                 break;
@@ -1165,6 +1171,7 @@ public class SettingsUi {
         }
         final Map<String, TextView> stateViews = new HashMap<>();
         final Map<String, TextView> toggleViews = new HashMap<>();
+        final List<ServerStore.ServerEntry> savedServers = new ServerStore(activity).load();
         for (final MonitorStore.Monitor m : list) {
             LinearLayout card = new LinearLayout(activity);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -1186,6 +1193,27 @@ public class SettingsUi {
             state.setPadding(0, dp(2), 0, 0);
             card.addView(state);
             stateViews.put(m.id, state);
+
+            boolean sameAsLogin = false;
+            if (!TextUtils.isEmpty(m.username)) {
+                for (ServerStore.ServerEntry s : savedServers) {
+                    if (s.host != null && s.host.equalsIgnoreCase(m.host)
+                            && s.tcpPort == m.tcpPort
+                            && s.username != null
+                            && s.username.equalsIgnoreCase(m.username)) {
+                        sameAsLogin = true;
+                        break;
+                    }
+                }
+            }
+            if (sameAsLogin) {
+                TextView warn = new TextView(activity);
+                warn.setText("Uses the same account as your login on this server. It pauses while you are connected. Tap Edit to use a guest login or a different account.");
+                warn.setTextColor(0xFFFFB74D);
+                warn.setTextSize(11);
+                warn.setPadding(0, dp(4), 0, 0);
+                card.addView(warn);
+            }
 
             LinearLayout btns = new LinearLayout(activity);
             btns.setOrientation(LinearLayout.HORIZONTAL);
@@ -1268,8 +1296,10 @@ public class SettingsUi {
                         m.host = s.host;
                         m.tcpPort = s.tcpPort;
                         m.udpPort = s.udpPort;
-                        m.username = s.username;
-                        m.password = s.password;
+                        // The monitor must not use the user's own login: many servers
+                        // allow only one login per username.
+                        m.username = "";
+                        m.password = "";
                         m.channel = s.channel;
                         m.encrypted = s.encrypted;
                         m.serverId = s.id;
@@ -1286,6 +1316,12 @@ public class SettingsUi {
         LinearLayout form = new LinearLayout(activity);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(20), dp(10), dp(20), dp(10));
+
+        TextView monitorTip = new TextView(activity);
+        monitorTip.setText("Use a separate TeamTalk account for the monitor, or leave Username and Password empty for a guest login. If the monitor uses your own account on a server that allows only one login per username, the monitor pauses while you are connected.");
+        monitorTip.setTextColor(0xFFFFB74D);
+        monitorTip.setTextSize(12);
+        form.addView(monitorTip);
 
         final EditText fName = formInput(form, "Monitor (TTCom) name", m.name);
         final EditText fHost = formInput(form, "Host", m.host);

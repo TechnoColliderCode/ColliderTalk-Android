@@ -66,6 +66,7 @@ public class MonitorManager {
     private final HandlerThread thread;
     private final Handler worker;
     private final Map<String, Mon> running = new HashMap<>();
+    private final Set<String> pausedByCall = new HashSet<>();
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private boolean autoStarted = false;
 
@@ -161,6 +162,7 @@ public class MonitorManager {
         Mon mon;
         synchronized (this) {
             mon = running.remove(id);
+            pausedByCall.remove(id);
         }
         if (mon != null) {
             mon.shouldRun = false;
@@ -176,13 +178,68 @@ public class MonitorManager {
 
     public boolean isRunning(String id) {
         synchronized (this) {
-            return running.containsKey(id);
+            return running.containsKey(id) || pausedByCall.contains(id);
+        }
+    }
+
+    /**
+     * Pauses monitors that use the same server and account as the call the user just
+     * joined. Many servers allow only one login per username.
+     */
+    public List<String> pauseConflicts(String host, int tcpPort, String username) {
+        List<String> paused = new ArrayList<>();
+        if (TextUtils.isEmpty(host) || TextUtils.isEmpty(username)) {
+            return paused;
+        }
+        for (MonitorStore.Monitor m : store.load()) {
+            Mon mon;
+            synchronized (this) {
+                mon = running.get(m.id);
+            }
+            if (mon == null) {
+                continue;
+            }
+            if (m.username == null || !m.username.equalsIgnoreCase(username)) {
+                continue;
+            }
+            if (m.host == null || !m.host.trim().equalsIgnoreCase(host.trim())) {
+                continue;
+            }
+            if (m.tcpPort != tcpPort) {
+                continue;
+            }
+            synchronized (this) {
+                running.remove(m.id);
+                pausedByCall.add(m.id);
+            }
+            mon.shouldRun = false;
+            worker.post(mon::shutdown);
+            paused.add(m.title());
+        }
+        if (!paused.isEmpty()) {
+            notifyChanged();
+        }
+        return paused;
+    }
+
+    /** Starts again the monitors that were paused while the call was connected. */
+    public void resumePaused() {
+        List<String> ids;
+        synchronized (this) {
+            ids = new ArrayList<>(pausedByCall);
+            pausedByCall.clear();
+        }
+        for (String id : ids) {
+            start(id);
         }
     }
 
     public String state(String id) {
         Mon mon;
         synchronized (this) {
+            if (pausedByCall.contains(id)) {
+                return "Paused (same account as your call)";
+            }
             mon = running.get(id);
         }
         if (mon == null) {
