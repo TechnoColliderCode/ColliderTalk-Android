@@ -9,6 +9,7 @@
 
     <TextView
         android:id="@+id/tileAvatar"
+        android:importantForAccessibility="no"
         android:layout_width="64dp"
         android:layout_height="64dp"
         android:background="@drawable/bg_avatar_idle"
@@ -19,6 +20,7 @@
 
     <TextView
         android:id="@+id/tileName"
+        android:importantForAccessibility="no"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
@@ -30,6 +32,7 @@
 
     <TextView
         android:id="@+id/tileStatus"
+        android:importantForAccessibility="no"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center"
@@ -38,6 +41,7 @@
 
     <TextView
         android:id="@+id/tileMessage"
+        android:importantForAccessibility="no"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:ellipsize="end"
@@ -50,6 +54,7 @@
 
     <TextView
         android:id="@+id/tileMode"
+        android:importantForAccessibility="no"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center"

@@ -667,6 +667,13 @@ public class ServerActivity extends Activity implements
         tabMedia.setColorFilter(currentTab == 4 ? accent : dim);
         tabFiles.setColorFilter(currentTab == 5 ? accent : dim);
         tabStreaming.setColorFilter(currentTab == 6 ? accent : dim);
+        tabChat.setSelected(index == 0);
+        tabChannels.setSelected(index == 1);
+        tabPeople.setSelected(index == 2);
+        tabPrivate.setSelected(index == 3);
+        tabMedia.setSelected(index == 4);
+        tabFiles.setSelected(index == 5);
+        tabStreaming.setSelected(index == 6);
         if (index == 0) {
             updateChatModeButtons();
             refreshChatList();
@@ -706,6 +713,8 @@ public class ServerActivity extends Activity implements
                 ? R.drawable.bg_wa_chip_selected : R.drawable.bg_wa_chip);
         chatModeChannel.setTextColor(chatMode == 0 ? 0xFF00D4AA : 0xFF9E9E9E);
         chatModeGlobal.setTextColor(chatMode == 1 ? 0xFF00D4AA : 0xFF9E9E9E);
+        chatModeChannel.setSelected(chatMode == 0);
+        chatModeGlobal.setSelected(chatMode == 1);
     }
 
     /** Chat log line from the app, shown like TeamTalk Plus history lines. */
@@ -1359,11 +1368,13 @@ public class ServerActivity extends Activity implements
         micButton.setBackgroundResource(voiceOn ? R.drawable.bg_round_on : R.drawable.bg_round_red);
         micButton.setImageResource(voiceOn ? R.drawable.ic_mic : R.drawable.ic_mic_off);
         micButton.setColorFilter(voiceOn ? 0xFF202124 : 0xFFFFFFFF);
+        micButton.setContentDescription(voiceOn ? "Microphone on" : "Microphone off");
     }
 
     private void updateDeafenButton() {
         deafenButton.setBackgroundResource(deafened ? R.drawable.bg_round_red : R.drawable.bg_round_off);
         deafenButton.setColorFilter(0xFFFFFFFF);
+        deafenButton.setContentDescription(deafened ? "Deafen on" : "Deafen off");
     }
 
     private void updateCallButtons() {
@@ -1371,22 +1382,34 @@ public class ServerActivity extends Activity implements
             cameraButton.setBackgroundResource(cameraOn
                     ? R.drawable.bg_round_on : R.drawable.bg_round_off);
             cameraButton.setColorFilter(cameraOn ? 0xFF202124 : 0xFFFFFFFF);
+            cameraButton.setContentDescription(cameraOn ? "Camera on" : "Camera off");
         }
         if (screenButton != null) {
             screenButton.setBackgroundResource(screenSharing
                     ? R.drawable.bg_round_on : R.drawable.bg_round_off);
             screenButton.setColorFilter(screenSharing ? 0xFF202124 : 0xFFFFFFFF);
+            screenButton.setContentDescription(screenSharing
+                    ? "Screen sharing on" : "Screen sharing off");
         }
         if (voiceFxButton != null) {
             boolean fxOn = !VoiceFx.isNormal(settings.voiceEffect);
             voiceFxButton.setBackgroundResource(fxOn
                     ? R.drawable.bg_round_on : R.drawable.bg_round_off);
             voiceFxButton.setColorFilter(fxOn ? 0xFF202124 : 0xFFFFFFFF);
+            String fxLabel = "Normal";
+            for (int i = 0; i < SettingsStore.VOICE_EFFECT_KEYS.length; i++) {
+                if (SettingsStore.VOICE_EFFECT_KEYS[i].equals(settings.voiceEffect)) {
+                    fxLabel = SettingsStore.VOICE_EFFECT_LABELS[i];
+                    break;
+                }
+            }
+            voiceFxButton.setContentDescription("Voice effects: " + fxLabel);
         }
         if (handButton != null) {
             handButton.setBackgroundResource(handRaised
                     ? R.drawable.bg_round_on : R.drawable.bg_round_off);
             handButton.setColorFilter(handRaised ? 0xFF202124 : 0xFFFFFFFF);
+            handButton.setContentDescription(handRaised ? "Lower hand" : "Raise hand");
         }
         if (handStatus != null) {
             handStatus.setVisibility(handRaised ? View.VISIBLE : View.GONE);
@@ -2231,6 +2254,7 @@ public class ServerActivity extends Activity implements
         icon.setGravity(Gravity.CENTER);
         icon.setText(channelPrefix(c).trim());
         icon.setTextSize(16);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(icon);
 
         LinearLayout mid = new LinearLayout(this);
@@ -2305,6 +2329,7 @@ public class ServerActivity extends Activity implements
         Bitmap bmp = memberAvatar(u, raw, isMe);
         if (bmp != null) {
             ImageView iv = new ImageView(this);
+            iv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             iv.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
             iv.setImageDrawable(Avatars.circle(bmp, sz));
             row.addView(iv);
@@ -2329,6 +2354,9 @@ public class ServerActivity extends Activity implements
 
         TextView tv = new TextView(this);
         tv.setText(prefix + name);
+        tv.setContentDescription(raw + (isMe ? ", you" : "")
+                + (hand ? ", hand raised" : "")
+                + (talking ? ", speaking" : (muted ? ", muted" : "")));
         tv.setTextSize(13);
         tv.setTextColor(isMe ? 0xFF00D4AA : 0xFFCCCCCC);
         tv.setSingleLine(true);
@@ -2565,6 +2593,16 @@ public class ServerActivity extends Activity implements
             } else {
                 mode.setVisibility(View.GONE);
             }
+
+            StringBuilder tileDesc = new StringBuilder(label).append(", ")
+                    .append(status.getText());
+            if (!TextUtils.isEmpty(u.szStatusMsg)) {
+                tileDesc.append(", ").append(u.szStatusMsg);
+            }
+            if (!modeText.isEmpty()) {
+                tileDesc.append(", ").append(modeText);
+            }
+            tile.setContentDescription(tileDesc.toString());
 
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
             lp.width = 0;
@@ -3010,6 +3048,7 @@ public class ServerActivity extends Activity implements
         final TextView voiceLabel = new TextView(this);
         voiceLabel.setText(voicePct + "%");
         final SeekBar voiceSeek = new SeekBar(this);
+        voiceSeek.setContentDescription("Voice volume");
         voiceSeek.setMax(100);
         voiceSeek.setProgress(voicePct);
         voiceSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -3043,6 +3082,7 @@ public class ServerActivity extends Activity implements
         final TextView mediaLabel = new TextView(this);
         mediaLabel.setText(mediaPct + "%");
         final SeekBar mediaSeek = new SeekBar(this);
+        mediaSeek.setContentDescription("Media file volume");
         mediaSeek.setMax(100);
         mediaSeek.setProgress(mediaPct);
         mediaSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {

@@ -330,6 +330,9 @@ public class MainActivity extends Activity {
         styleTab(pillDms, iconDms, labelDms, index == 0);
         styleTab(pillServers, iconServers, labelServers, index == 1);
         styleTab(pillSettings, iconSettings, labelSettings, index == 2);
+        tabDms.setSelected(index == 0);
+        tabServers.setSelected(index == 1);
+        tabSettings.setSelected(index == 2);
 
         if (index == 1) {
             refreshServers();
@@ -521,6 +524,7 @@ public class MainActivity extends Activity {
             chip.setBackgroundResource(idx == dmFilter
                     ? R.drawable.bg_wa_chip_selected : R.drawable.bg_wa_chip_outline);
             chip.setPadding(dp(16), dp(8), dp(16), dp(8));
+            chip.setSelected(idx == dmFilter);
             chip.setClickable(true);
             chip.setFocusable(true);
             chip.setOnClickListener(v -> {
@@ -592,6 +596,13 @@ public class MainActivity extends Activity {
         sub.setPadding(0, dp(2), 0, 0);
         col.addView(sub);
 
+        avatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        col.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        String rowDesc = (TextUtils.isEmpty(displayName) ? username : displayName)
+                + (TextUtils.isEmpty(time) ? "" : ", " + time)
+                + ", " + previewText(sentByMe, message)
+                + (online ? ", online" : "");
+        row.setContentDescription(rowDesc);
         row.setOnClickListener(v -> openDmChat(monitorId, monitorName, username, displayName));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -899,13 +910,19 @@ public class MainActivity extends Activity {
             String channel = TextUtils.isEmpty(s.channel) ? "/" : s.channel;
             ((TextView) card.findViewById(R.id.cardChannel)).setText("Channel: " + channel);
 
-            card.findViewById(R.id.cardConnect).setOnClickListener(v -> connect(s));
-            card.findViewById(R.id.cardEdit).setOnClickListener(v ->
+            View connectBtn = card.findViewById(R.id.cardConnect);
+            connectBtn.setContentDescription("Connect to " + title);
+            connectBtn.setOnClickListener(v -> connect(s));
+            View editBtn = card.findViewById(R.id.cardEdit);
+            editBtn.setContentDescription("Edit " + title);
+            editBtn.setOnClickListener(v ->
                     AddServerDialog.show(this, s, entry -> {
                         store.update(entry);
                         refreshServers();
                     }));
-            card.findViewById(R.id.cardDelete).setOnClickListener(v -> confirmDelete(s));
+            View deleteBtn = card.findViewById(R.id.cardDelete);
+            deleteBtn.setContentDescription("Delete " + title);
+            deleteBtn.setOnClickListener(v -> confirmDelete(s));
             serverCards.addView(card);
         }
     }

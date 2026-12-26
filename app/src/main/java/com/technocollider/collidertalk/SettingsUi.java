@@ -210,6 +210,7 @@ public class SettingsUi {
             ImageView icon = new ImageView(activity);
             icon.setImageResource(iconRes[i]);
             icon.setColorFilter(iconColor[i]);
+            icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(26), dp(26));
             ilp.rightMargin = dp(12);
             row.addView(icon, ilp);
@@ -235,8 +236,10 @@ public class SettingsUi {
             arrow.setText("\u203A");
             arrow.setTextColor(DIM);
             arrow.setTextSize(22);
+            arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             row.addView(arrow);
 
+            row.setContentDescription(items[i][0] + ". " + items[i][1]);
             row.setOnClickListener(v -> openItem(index));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -318,6 +321,7 @@ public class SettingsUi {
 
         TextView back = new TextView(activity);
         back.setText("\u2039  Back");
+        back.setContentDescription("Back");
         back.setTextColor(ACCENT);
         back.setTextSize(14);
         back.setTypeface(null, Typeface.BOLD);
@@ -383,6 +387,7 @@ public class SettingsUi {
         label.setTextSize(13);
         label.setPadding(0, dp(8), 0, 0);
         final SeekBar bar = new SeekBar(activity);
+        bar.setContentDescription(title);
         bar.setMax(max - min);
         bar.setProgress(Math.max(0, Math.min(max - min, value - min)));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -465,12 +470,16 @@ public class SettingsUi {
         value.setGravity(Gravity.END);
         row.addView(value);
 
+        l.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.setContentDescription(label + " " + options[current[0]]);
         row.setClickable(true);
         row.setOnClickListener(v -> new AlertDialog.Builder(activity)
                 .setTitle(label)
                 .setSingleChoiceItems(options, current[0], (d, which) -> {
                     current[0] = which;
                     value.setText(options[which]);
+                    row.setContentDescription(label + " " + options[which]);
                     d.dismiss();
                     onPick.accept(which);
                 })

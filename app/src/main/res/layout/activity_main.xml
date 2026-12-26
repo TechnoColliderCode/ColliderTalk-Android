@@ -19,6 +19,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:importantForAccessibility="no"
             android:text="&#x26A1;"
             android:textColor="@color/accent"
             android:textSize="18sp" />
@@ -42,6 +43,7 @@
         android:id="@+id/dmBanner"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:accessibilityLiveRegion="polite"
         android:background="@color/accent_dim"
         android:clickable="true"
         android:focusable="true"
@@ -218,6 +220,7 @@
                         android:id="@+id/dmChatBack"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:contentDescription="Back to chats"
                         android:clickable="true"
                         android:focusable="true"
                         android:paddingStart="6dp"
@@ -232,7 +235,7 @@
                         android:id="@+id/dmChatAvatar"
                         android:layout_width="38dp"
                         android:layout_height="38dp"
-                        android:contentDescription="Profile picture"
+                        android:importantForAccessibility="no"
                         android:scaleType="fitCenter" />
 
                     <LinearLayout
@@ -280,6 +283,7 @@
                         android:id="@+id/dmChatMessages"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:accessibilityLiveRegion="polite"
                         android:orientation="vertical" />
                 </ScrollView>
 
@@ -319,6 +323,7 @@
                         android:layout_height="44dp"
                         android:layout_marginStart="6dp"
                         android:background="@drawable/bg_wa_send"
+                        android:contentDescription="Send message"
                         android:clickable="true"
                         android:focusable="true"
                         android:gravity="center"
@@ -383,6 +388,7 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:clickable="true"
+            android:contentDescription="Direct Messages tab"
             android:focusable="true"
             android:gravity="center"
             android:orientation="vertical">
@@ -390,14 +396,15 @@
             <FrameLayout
                 android:id="@+id/pillDms"
                 android:layout_width="64dp"
-                android:layout_height="30dp">
+                android:layout_height="30dp"
+                android:importantForAccessibility="noHideDescendants">
 
                 <ImageView
                     android:id="@+id/iconDms"
                     android:layout_width="24dp"
                     android:layout_height="24dp"
                     android:layout_gravity="center"
-                    android:contentDescription="Direct Messages"
+                    android:importantForAccessibility="no"
                     android:src="@drawable/ic_chat"
                     android:tint="@color/nav_unselected" />
             </FrameLayout>
@@ -407,6 +414,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
+                android:importantForAccessibility="no"
                 android:text="Direct Messages"
                 android:textColor="@color/nav_unselected"
                 android:textSize="10sp" />
@@ -418,6 +426,7 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:clickable="true"
+            android:contentDescription="Server List tab"
             android:focusable="true"
             android:gravity="center"
             android:orientation="vertical">
@@ -426,14 +435,15 @@
                 android:id="@+id/pillServers"
                 android:layout_width="64dp"
                 android:layout_height="30dp"
-                android:background="@drawable/bg_nav_pill">
+                android:background="@drawable/bg_nav_pill"
+                android:importantForAccessibility="noHideDescendants">
 
                 <ImageView
                     android:id="@+id/iconServers"
                     android:layout_width="24dp"
                     android:layout_height="24dp"
                     android:layout_gravity="center"
-                    android:contentDescription="Server List"
+                    android:importantForAccessibility="no"
                     android:src="@drawable/ic_list"
                     android:tint="@color/nav_icon_selected" />
             </FrameLayout>
@@ -443,6 +453,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
+                android:importantForAccessibility="no"
                 android:text="Server List"
                 android:textColor="#ffffff"
                 android:textSize="10sp"
@@ -455,6 +466,7 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:clickable="true"
+            android:contentDescription="Settings tab"
             android:focusable="true"
             android:gravity="center"
             android:orientation="vertical">
@@ -462,14 +474,15 @@
             <FrameLayout
                 android:id="@+id/pillSettings"
                 android:layout_width="64dp"
-                android:layout_height="30dp">
+                android:layout_height="30dp"
+                android:importantForAccessibility="noHideDescendants">
 
                 <ImageView
                     android:id="@+id/iconSettings"
                     android:layout_width="24dp"
                     android:layout_height="24dp"
                     android:layout_gravity="center"
-                    android:contentDescription="Settings"
+                    android:importantForAccessibility="no"
                     android:src="@drawable/ic_settings"
                     android:tint="@color/nav_unselected" />
             </FrameLayout>
@@ -479,6 +492,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
+                android:importantForAccessibility="no"
                 android:text="Settings"
                 android:textColor="@color/nav_unselected"
                 android:textSize="10sp" />

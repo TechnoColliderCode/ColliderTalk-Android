@@ -70,6 +70,19 @@ When an effect is on, ColliderTalk captures the microphone itself, runs the effe
 and sends the audio to the TeamTalk library with its custom audio input call. The
 Normal setting uses the normal TeamTalk microphone path.
 
+## Screen reader support (TalkBack)
+
+ColliderTalk works with TalkBack and other Android screen readers:
+
+- Every button, tab and icon has a spoken label. Icon-only buttons (Mic, Deafen,
+  Camera, Share Screen, Voice Effects, Raise Hand) also speak their on/off state.
+- Decorative icons and duplicate labels are hidden from the screen reader.
+- Status text and new chat messages are read out when they change.
+- All input boxes in the server form have spoken hints (server name, host, ports,
+  username, password, channel).
+- Server cards, chat rows, voice tiles, settings rows and selectors are read as
+  one item, and selected tabs are marked as selected.
+
 ## Transfer from TeamTalk
 
 If the TeamTalk app is on the phone, ColliderTalk asks if you want to move your

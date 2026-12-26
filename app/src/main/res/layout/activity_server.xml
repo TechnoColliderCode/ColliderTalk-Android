@@ -19,6 +19,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:importantForAccessibility="no"
             android:text="&#x26A1;"
             android:textColor="@color/accent"
             android:textSize="16sp" />
@@ -56,6 +57,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
+            android:contentDescription="Hand raised"
             android:text="&#x270B;"
             android:textSize="16sp"
             android:visibility="gone" />
@@ -175,6 +177,7 @@
         android:id="@+id/statusText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:accessibilityLiveRegion="polite"
         android:paddingStart="12dp"
         android:paddingTop="4dp"
         android:paddingEnd="12dp"
@@ -328,6 +331,7 @@
                     android:id="@+id/chatList"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:accessibilityLiveRegion="polite"
                     android:orientation="vertical"
                     android:padding="4dp" />
             </ScrollView>
@@ -360,10 +364,11 @@
 
                 <TextView
                     android:id="@+id/sendButton"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/bg_round_on"
+                    android:contentDescription="Send message"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center"
@@ -462,6 +467,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="match_parent"
                         android:background="@drawable/bg_list_item"
+                        android:contentDescription="Back to private messages"
                         android:clickable="true"
                         android:focusable="true"
                         android:gravity="center"
@@ -500,6 +506,7 @@
                         android:id="@+id/privateMsgList"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:accessibilityLiveRegion="polite"
                         android:orientation="vertical"
                         android:padding="4dp" />
                 </ScrollView>
@@ -532,10 +539,11 @@
 
                     <TextView
                         android:id="@+id/privateSend"
-                        android:layout_width="36dp"
-                        android:layout_height="36dp"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
                         android:layout_marginStart="8dp"
                         android:background="@drawable/bg_round_on"
+                        android:contentDescription="Send private message"
                         android:clickable="true"
                         android:focusable="true"
                         android:gravity="center"
@@ -687,7 +695,7 @@
         android:layout_height="1dp"
         android:background="@color/border" />
 
-    <!-- Voice and call control bar: Mic, Deafen, Camera, Share Screen, Raise Hand -->
+    <!-- Voice and call control bar: Mic, Deafen, Camera, Share Screen, Voice Effects, Raise Hand -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="64dp"
@@ -700,7 +708,7 @@
             android:layout_width="46dp"
             android:layout_height="46dp"
             android:background="@drawable/bg_round_red"
-            android:contentDescription="Microphone Toggle"
+            android:contentDescription="Microphone off"
             android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_mic_off" />
@@ -711,7 +719,7 @@
             android:layout_height="46dp"
             android:layout_marginStart="8dp"
             android:background="@drawable/bg_round_off"
-            android:contentDescription="Deafen Toggle"
+            android:contentDescription="Deafen off"
             android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_headphones" />
@@ -722,7 +730,7 @@
             android:layout_height="46dp"
             android:layout_marginStart="8dp"
             android:background="@drawable/bg_round_off"
-            android:contentDescription="Camera Toggle"
+            android:contentDescription="Camera off"
             android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_video" />
@@ -733,7 +741,7 @@
             android:layout_height="46dp"
             android:layout_marginStart="8dp"
             android:background="@drawable/bg_round_off"
-            android:contentDescription="Share Screen Toggle"
+            android:contentDescription="Screen sharing off"
             android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_screen_share" />
@@ -744,7 +752,7 @@
             android:layout_height="46dp"
             android:layout_marginStart="8dp"
             android:background="@drawable/bg_round_off"
-            android:contentDescription="Voice Effects"
+            android:contentDescription="Voice effects: Normal"
             android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_voice_fx" />
@@ -755,7 +763,7 @@
             android:layout_height="46dp"
             android:layout_marginStart="8dp"
             android:background="@drawable/bg_round_off"
-            android:contentDescription="Raise Hand Toggle"
+            android:contentDescription="Raise hand"
             android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_hand" />

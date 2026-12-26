@@ -136,6 +136,7 @@ public class AddServerDialog {
     private static void styleTab(TextView tab, boolean active) {
         tab.setTextColor(active ? 0xFF00D4AA : 0xFF888888);
         tab.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+        tab.setSelected(active);
     }
 
     private static int parseInt(String s, int def) {
