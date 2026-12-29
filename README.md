@@ -79,6 +79,19 @@ the screen at a time:
 - Scroll to see: Media, Streaming, Server Management.
 
 Tapping an icon opens its page and scrolls the icon bar quickly to that icon.
+The new page also slides in fast, and its list starts at the top.
+
+## Viewing cameras
+
+The app can now show the camera video of other users in the channel:
+
+- Open the **People** icon. A user with the camera on shows **Camera on**.
+  Tap that user to watch the camera.
+- Open the **Media** icon. Tap **Watch camera** on a Camera row.
+- In user properties, tap **Watch camera** when the user has the camera on.
+
+The video opens in a window with a **Close** button. It closes by itself when
+the connection is lost.
 
 ## Server Management
 

@@ -55,6 +55,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -87,6 +88,7 @@ import dk.bearware.ServerProperties;
 import dk.bearware.VideoCaptureDevice;
 import dk.bearware.VideoCodec;
 import dk.bearware.VideoFormat;
+import dk.bearware.VideoFrame;
 import dk.bearware.ChannelType;
 import dk.bearware.ClientErrorMsg;
 import dk.bearware.ClientFlag;
@@ -133,7 +135,8 @@ public class ServerActivity extends Activity implements
         ClientEventListener.OnUserStateChangeListener,
         ClientEventListener.OnCmdUserAccountListener,
         ClientEventListener.OnCmdBannedUserListener,
-        ClientEventListener.OnCmdSuccessListener {
+        ClientEventListener.OnCmdSuccessListener,
+        ClientEventListener.OnUserVideoCaptureListener {
 
     private static final int REQ_RECORD_AUDIO = 1002;
     private static final int STATUSMODE_AWAY = 0x01;
@@ -241,6 +244,26 @@ public class ServerActivity extends Activity implements
     private int currentTab = 0;
     private int privateTargetId = -1;
     private boolean privateChatOpen = false;
+    private Runnable scrollTabRunnable;
+
+    // Watching another user's camera
+    private AlertDialog videoDialog;
+    private ImageView videoImageView;
+    private TextView videoStatusView;
+    private Bitmap videoBitmap;
+    private int videoTargetId = 0;
+    private String videoTargetName = "";
+    private long videoLastFrameAt = 0;
+    private final Runnable videoTick = new Runnable() {
+        @Override
+        public void run() {
+            if (videoDialog == null) {
+                return;
+            }
+            pumpUserVideo();
+            handler.postDelayed(this, 66);
+        }
+    };
 
     // Server Management (from TeamTalk Plus)
     private final List<UserAccount> userAccounts = new ArrayList<>();
@@ -512,6 +535,7 @@ public class ServerActivity extends Activity implements
         eventHandler.registerOnCmdFileRemove(this, true);
         eventHandler.registerOnFileTransfer(this, true);
         eventHandler.registerOnUserStateChange(this, true);
+        eventHandler.registerOnUserVideoCapture(this, true);
         eventHandler.registerOnCmdUserAccount(this, true);
         eventHandler.registerOnCmdBannedUser(this, true);
         eventHandler.registerOnCmdSuccess(this, true);
@@ -579,6 +603,11 @@ public class ServerActivity extends Activity implements
         updateDeafenButton();
         showTab(1);
         rebuildAll();
+        tabScroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if ((r - l) != (or - ol)) {
+                sizeTabBar();
+            }
+        });
         tabScroll.post(this::sizeTabBar);
         handler.post(pollEvents);
 
@@ -602,6 +631,13 @@ public class ServerActivity extends Activity implements
         handler.removeCallbacks(streamTick);
         accountsDialog = null;
         bansDialog = null;
+        if (videoDialog != null) {
+            try {
+                videoDialog.dismiss();
+            } catch (Throwable ignored) {
+            }
+        }
+        stopWatchingUserVideo();
         if (ttclient != null) {
             try {
                 stopCamera();
@@ -701,13 +737,46 @@ public class ServerActivity extends Activity implements
             return;
         }
         int w = Math.max(dp(60), viewW / 5);
+        boolean changed = false;
         for (int i = 0; i < tabBar.getChildCount(); i++) {
             View child = tabBar.getChildAt(i);
             ViewGroup.LayoutParams lp = child.getLayoutParams();
             if (lp != null && lp.width != w) {
                 lp.width = w;
                 child.setLayoutParams(lp);
+                changed = true;
             }
+        }
+        if (changed) {
+            tabBar.post(() -> scrollTabIntoView(currentTab));
+        }
+    }
+
+    private View tabForIndex(int index) {
+        switch (index) {
+            case 0: return tabChat;
+            case 1: return tabChannels;
+            case 2: return tabPeople;
+            case 3: return tabPrivate;
+            case 4: return tabMedia;
+            case 5: return tabFiles;
+            case 6: return tabStreaming;
+            case 7: return tabManagement;
+            default: return null;
+        }
+    }
+
+    private View pageForIndex(int index) {
+        switch (index) {
+            case 0: return pageChat;
+            case 1: return pageChannels;
+            case 2: return pagePeople;
+            case 3: return pagePrivate;
+            case 4: return pageMedia;
+            case 5: return pageFiles;
+            case 6: return pageStreaming;
+            case 7: return pageManagement;
+            default: return null;
         }
     }
 
@@ -716,37 +785,64 @@ public class ServerActivity extends Activity implements
         if (tabScroll == null || tabBar == null) {
             return;
         }
-        View tab;
-        switch (index) {
-            case 0: tab = tabChat; break;
-            case 1: tab = tabChannels; break;
-            case 2: tab = tabPeople; break;
-            case 3: tab = tabPrivate; break;
-            case 4: tab = tabMedia; break;
-            case 5: tab = tabFiles; break;
-            case 6: tab = tabStreaming; break;
-            case 7: tab = tabManagement; break;
-            default: tab = null; break;
-        }
+        final View tab = tabForIndex(index);
         if (tab == null) {
             return;
         }
-        final View targetTab = tab;
-        tabScroll.post(() -> {
-            int max = Math.max(0, tabBar.getWidth() - tabScroll.getWidth());
-            int target = targetTab.getLeft()
-                    - (tabScroll.getWidth() - targetTab.getWidth()) / 2;
-            if (target < 0) {
-                target = 0;
+        if (scrollTabRunnable != null) {
+            tabScroll.removeCallbacks(scrollTabRunnable);
+        }
+        scrollTabRunnable = new Runnable() {
+            int tries = 0;
+
+            @Override
+            public void run() {
+                if (tabScroll == null || tabBar == null || !tabScroll.isAttachedToWindow()) {
+                    return;
+                }
+                int viewW = tabScroll.getWidth();
+                int barW = tabBar.getWidth();
+                int tabW = tab.getWidth();
+                if ((viewW <= 0 || barW <= 0 || tabW <= 0) && tries++ < 20) {
+                    tabScroll.postDelayed(this, 50);
+                    return;
+                }
+                if (viewW <= 0 || barW <= 0 || tabW <= 0) {
+                    return;
+                }
+                int max = Math.max(0, barW - viewW);
+                int target = tab.getLeft() - (viewW - tabW) / 2;
+                if (target < 0) {
+                    target = 0;
+                }
+                if (target > max) {
+                    target = max;
+                }
+                tabScroll.smoothScrollTo(target, 0);
             }
-            if (target > max) {
-                target = max;
+        };
+        tabScroll.post(scrollTabRunnable);
+    }
+
+    /** Scrolls every list inside a page back to the top. */
+    private void scrollPageToTop(View page) {
+        if (page == null) {
+            return;
+        }
+        if (page instanceof ScrollView) {
+            ((ScrollView) page).scrollTo(0, 0);
+            return;
+        }
+        if (page instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) page;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                scrollPageToTop(group.getChildAt(i));
             }
-            tabScroll.smoothScrollTo(target, 0);
-        });
+        }
     }
 
     private void showTab(int index) {
+        int previousTab = currentTab;
         currentTab = index;
         pageChat.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
         pageChannels.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
@@ -756,6 +852,16 @@ public class ServerActivity extends Activity implements
         pageFiles.setVisibility(index == 5 ? View.VISIBLE : View.GONE);
         pageStreaming.setVisibility(index == 6 ? View.VISIBLE : View.GONE);
         pageManagement.setVisibility(index == 7 ? View.VISIBLE : View.GONE);
+        if (index != 0 && index != 3) {
+            scrollPageToTop(pageForIndex(index));
+        }
+        if (previousTab != index) {
+            View page = pageForIndex(index);
+            if (page != null) {
+                page.setTranslationX((index > previousTab ? 1f : -1f) * dp(56));
+                page.animate().translationX(0f).setDuration(160).start();
+            }
+        }
         int accent = 0xFF00D4AA;
         int dim = 0xFF888888;
         tabChat.setColorFilter(currentTab == 0 ? accent : dim);
@@ -2263,6 +2369,135 @@ public class ServerActivity extends Activity implements
         }
     }
 
+    // ---- Watching another user's camera ----
+
+    private static void convertBgraToRgba(byte[] buffer) {
+        if (buffer == null) {
+            return;
+        }
+        for (int i = 0; i + 3 < buffer.length; i += 4) {
+            byte b = buffer[i];
+            buffer[i] = buffer[i + 2];
+            buffer[i + 2] = b;
+            buffer[i + 3] = (byte) 0xFF;
+        }
+    }
+
+    /** Opens a live view of another user's camera. */
+    private void showUserVideo(User u) {
+        if (u == null || ttclient == null) {
+            return;
+        }
+        if (videoDialog != null) {
+            try {
+                videoDialog.dismiss();
+            } catch (Throwable ignored) {
+            }
+            stopWatchingUserVideo();
+        }
+        videoTargetId = u.nUserID;
+        videoTargetName = displayName(u);
+        videoLastFrameAt = SystemClock.elapsedRealtime();
+        videoBitmap = null;
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(12), dp(12), dp(8));
+
+        ImageView image = new ImageView(this);
+        image.setBackgroundColor(0xFF000000);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setContentDescription("Camera video from " + videoTargetName);
+        box.addView(image, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(260)));
+        videoImageView = image;
+
+        TextView status = new TextView(this);
+        status.setText("Waiting for camera video...");
+        status.setTextColor(0xFFAAAAAA);
+        status.setTextSize(13);
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(0, dp(10), 0, 0);
+        box.addView(status);
+        videoStatusView = status;
+
+        try {
+            ttclient.doSubscribe(videoTargetId, Subscription.SUBSCRIBE_VIDEOCAPTURE);
+        } catch (Throwable ignored) {
+        }
+        videoDialog = new AlertDialog.Builder(this)
+                .setTitle("Camera - " + videoTargetName)
+                .setView(box)
+                .setPositiveButton("Close", null)
+                .setOnDismissListener(d -> stopWatchingUserVideo())
+                .create();
+        videoDialog.show();
+        handler.removeCallbacks(videoTick);
+        handler.post(videoTick);
+    }
+
+    /** Takes the newest camera frame of the watched user and shows it. */
+    private void pumpUserVideo() {
+        if (videoDialog == null || videoImageView == null || ttclient == null
+                || videoTargetId <= 0) {
+            return;
+        }
+        try {
+            VideoFrame frame = null;
+            VideoFrame next;
+            while ((next = ttclient.acquireUserVideoCaptureFrame(videoTargetId)) != null) {
+                frame = next;
+            }
+            if (frame == null || frame.frameBuffer == null
+                    || frame.nWidth <= 0 || frame.nHeight <= 0
+                    || frame.frameBuffer.length < frame.nWidth * frame.nHeight * 4) {
+                if (videoStatusView != null
+                        && SystemClock.elapsedRealtime() - videoLastFrameAt > 3000) {
+                    videoStatusView.setVisibility(View.VISIBLE);
+                    videoStatusView.setText("No video yet. The camera may be off.");
+                }
+                return;
+            }
+            convertBgraToRgba(frame.frameBuffer);
+            if (videoBitmap == null || videoBitmap.getWidth() != frame.nWidth
+                    || videoBitmap.getHeight() != frame.nHeight) {
+                videoBitmap = Bitmap.createBitmap(frame.nWidth, frame.nHeight,
+                        Bitmap.Config.ARGB_8888);
+            }
+            videoBitmap.copyPixelsFromBuffer(ByteBuffer.wrap(frame.frameBuffer));
+            videoLastFrameAt = SystemClock.elapsedRealtime();
+            videoImageView.setImageBitmap(videoBitmap);
+            if (videoStatusView != null) {
+                videoStatusView.setVisibility(View.GONE);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void stopWatchingUserVideo() {
+        handler.removeCallbacks(videoTick);
+        int uid = videoTargetId;
+        String uname = videoTargetName;
+        videoTargetId = 0;
+        videoTargetName = "";
+        videoDialog = null;
+        videoImageView = null;
+        videoStatusView = null;
+        videoBitmap = null;
+        if (uid > 0 && ttclient != null && loggedIn) {
+            try {
+                User u = users.get(uid);
+                String name = u != null ? u.szUsername : uname;
+                int mask = settings.userSubscriptionMask(host, tcpPort,
+                        name == null ? "" : name);
+                if ((mask & Subscription.SUBSCRIBE_VIDEOCAPTURE) == 0) {
+                    ttclient.doUnsubscribe(uid, Subscription.SUBSCRIBE_VIDEOCAPTURE);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private VideoFormat pickVideoFormat(VideoCaptureDevice dev) {
         boolean portrait = getResources().getConfiguration().orientation
                 != android.content.res.Configuration.ORIENTATION_LANDSCAPE;
@@ -3147,6 +3382,9 @@ public class ServerActivity extends Activity implements
                 .setPositiveButton("Close", null);
         if (!isMe) {
             b.setNeutralButton("Message", (d, w) -> openPrivateWith(u));
+            if ((u.uUserState & UserState.USERSTATE_VIDEOCAPTURE) != 0) {
+                b.setNegativeButton("Watch camera", (d, w) -> showUserVideo(u));
+            }
         }
         b.show();
     }
@@ -3294,6 +3532,8 @@ public class ServerActivity extends Activity implements
                 message.setVisibility(View.GONE);
             }
 
+            boolean hasCamera = !isMe
+                    && (u.uUserState & UserState.USERSTATE_VIDEOCAPTURE) != 0;
             int modeBits = u.nStatusMode & 0xFF;
             String modeText = "";
             if ((modeBits & STATUSMODE_AWAY) != 0) {
@@ -3302,6 +3542,9 @@ public class ServerActivity extends Activity implements
                 modeText = "Busy";
             } else if ((modeBits & STATUSMODE_QUESTION) != 0) {
                 modeText = "Question";
+            }
+            if (hasCamera) {
+                modeText = modeText.isEmpty() ? "Camera on" : modeText + " \u00B7 Camera on";
             }
             if (!modeText.isEmpty()) {
                 mode.setVisibility(View.VISIBLE);
@@ -3317,6 +3560,15 @@ public class ServerActivity extends Activity implements
             }
             if (!modeText.isEmpty()) {
                 tileDesc.append(", ").append(modeText);
+            }
+            if (hasCamera) {
+                tileDesc.append(", tap to watch");
+                tile.setClickable(true);
+                tile.setFocusable(true);
+                tile.setOnClickListener(v -> {
+                    User live = users.get(u.nUserID);
+                    showUserVideo(live != null ? live : u);
+                });
             }
             tile.setContentDescription(tileDesc.toString());
 
@@ -4216,17 +4468,17 @@ public class ServerActivity extends Activity implements
             boolean media = isMe ? streamActive
                     : (u.uUserState & UserState.USERSTATE_MEDIAFILE) != 0;
             if (cam) {
-                addMediaRow("\uD83C\uDFA5", name, "Camera", isMe, "camera");
+                addMediaRow("\uD83C\uDFA5", name, "Camera", isMe, "camera", u.nUserID);
                 shown++;
             }
             if (desk) {
-                addMediaRow("\uD83D\uDDA5", name, "Screen share", isMe, "screen");
+                addMediaRow("\uD83D\uDDA5", name, "Screen share", isMe, "screen", u.nUserID);
                 shown++;
             }
             if (media) {
                 String label = isMe && !TextUtils.isEmpty(streamFileName)
                         ? "Media: " + streamFileName : "Media stream";
-                addMediaRow("\uD83C\uDFB5", name, label, isMe, "media");
+                addMediaRow("\uD83C\uDFB5", name, label, isMe, "media", u.nUserID);
                 shown++;
             }
         }
@@ -4246,7 +4498,7 @@ public class ServerActivity extends Activity implements
     }
 
     private void addMediaRow(String iconText, String user, String what, boolean mine,
-                             final String kind) {
+                             final String kind, final int userId) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -4276,7 +4528,25 @@ public class ServerActivity extends Activity implements
         mid.addView(t2);
         row.addView(mid);
 
-        if (mine) {
+        if (!mine && "camera".equals(kind) && userId > 0) {
+            TextView watch = new TextView(this);
+            watch.setText("Watch camera");
+            watch.setTextColor(0xFF00D4AA);
+            watch.setTextSize(12);
+            watch.setTypeface(null, Typeface.BOLD);
+            watch.setBackgroundResource(R.drawable.bg_wa_chip_selected);
+            watch.setPadding(dp(12), dp(6), dp(12), dp(6));
+            watch.setClickable(true);
+            watch.setFocusable(true);
+            watch.setContentDescription("Watch camera of " + user);
+            watch.setOnClickListener(v -> {
+                User live = users.get(userId);
+                if (live != null) {
+                    showUserVideo(live);
+                }
+            });
+            row.addView(watch);
+        } else if (mine) {
             TextView stop = new TextView(this);
             stop.setText("Stop");
             stop.setTextColor(0xFFFFFFFF);
@@ -4934,6 +5204,13 @@ public class ServerActivity extends Activity implements
             }
             bansDialog = null;
         }
+        if (videoDialog != null) {
+            try {
+                videoDialog.dismiss();
+            } catch (Throwable ignored) {
+            }
+        }
+        stopWatchingUserVideo();
         updateCallButtons();
         users.clear();
         channels.clear();
@@ -5269,6 +5546,13 @@ public class ServerActivity extends Activity implements
         appendChat("[error] " + text);
         if (!loggedIn) {
             setStatus("Server error: " + text);
+        }
+    }
+
+    @Override
+    public void onUserVideoCapture(int nUserID, int nStreamID) {
+        if (videoDialog != null && nUserID == videoTargetId) {
+            pumpUserVideo();
         }
     }
 
