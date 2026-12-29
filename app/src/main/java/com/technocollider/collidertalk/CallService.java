@@ -110,12 +110,16 @@ public class CallService extends Service {
             CallService s = instance;
             if (s != null) {
                 s.goForeground();
+            } else {
+                start(c, serverTitle);
             }
         } else {
             MAIN.post(() -> {
                 CallService s = instance;
                 if (s != null) {
                     s.goForeground();
+                } else {
+                    start(c, serverTitle);
                 }
             });
         }
@@ -132,12 +136,16 @@ public class CallService extends Service {
             CallService s = instance;
             if (s != null) {
                 s.goForeground();
+            } else {
+                start(c, serverTitle);
             }
         } else {
             MAIN.post(() -> {
                 CallService s = instance;
                 if (s != null) {
                     s.goForeground();
+                } else {
+                    start(c, serverTitle);
                 }
             });
         }

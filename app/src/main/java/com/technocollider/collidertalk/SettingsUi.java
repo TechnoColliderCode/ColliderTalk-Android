@@ -1154,6 +1154,13 @@ public class SettingsUi {
 
     private EditText formInput(LinearLayout form, String hint, String value) {
         EditText e = makeInput(hint, value, false);
+        // Passwords are never shown as readable text.
+        String lower = hint == null ? "" : hint.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("pass")) {
+            e.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            e.setSingleLine(true);
+        }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(8);

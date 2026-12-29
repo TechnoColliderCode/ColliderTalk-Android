@@ -38,9 +38,11 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.GridLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -70,6 +72,7 @@ import java.util.Vector;
 import dk.bearware.AudioBlock;
 import dk.bearware.AudioPreprocessor;
 import dk.bearware.AudioPreprocessorType;
+import dk.bearware.BannedUser;
 import dk.bearware.BitmapFormat;
 import dk.bearware.Channel;
 import dk.bearware.DesktopProtocol;
@@ -80,6 +83,7 @@ import dk.bearware.FourCC;
 import dk.bearware.MediaFilePlayback;
 import dk.bearware.MediaFilePlaybackConstants;
 import dk.bearware.RemoteFile;
+import dk.bearware.ServerProperties;
 import dk.bearware.VideoCaptureDevice;
 import dk.bearware.VideoCodec;
 import dk.bearware.VideoFormat;
@@ -126,7 +130,10 @@ public class ServerActivity extends Activity implements
         ClientEventListener.OnCmdFileNewListener,
         ClientEventListener.OnCmdFileRemoveListener,
         ClientEventListener.OnFileTransferListener,
-        ClientEventListener.OnUserStateChangeListener {
+        ClientEventListener.OnUserStateChangeListener,
+        ClientEventListener.OnCmdUserAccountListener,
+        ClientEventListener.OnCmdBannedUserListener,
+        ClientEventListener.OnCmdSuccessListener {
 
     private static final int REQ_RECORD_AUDIO = 1002;
     private static final int STATUSMODE_AWAY = 0x01;
@@ -207,6 +214,9 @@ public class ServerActivity extends Activity implements
     private ImageButton tabMedia;
     private ImageButton tabFiles;
     private ImageButton tabStreaming;
+    private ImageButton tabManagement;
+    private HorizontalScrollView tabScroll;
+    private LinearLayout tabBar;
     private View pageChannels;
     private View pagePeople;
     private View pageChat;
@@ -214,6 +224,8 @@ public class ServerActivity extends Activity implements
     private View pageMedia;
     private View pageFiles;
     private View pageStreaming;
+    private View pageManagement;
+    private LinearLayout managementBox;
     private LinearLayout privateListPage;
     private LinearLayout privateChatPage;
     private LinearLayout privateConvList;
@@ -229,6 +241,16 @@ public class ServerActivity extends Activity implements
     private int currentTab = 0;
     private int privateTargetId = -1;
     private boolean privateChatOpen = false;
+
+    // Server Management (from TeamTalk Plus)
+    private final List<UserAccount> userAccounts = new ArrayList<>();
+    private LinearLayout accountsListBox;
+    private AlertDialog accountsDialog;
+    private int pendingAccountDeleteCmdId = 0;
+    private UserAccount pendingAccountAfterDelete = null;
+    private final List<BannedUser> bannedUsers = new ArrayList<>();
+    private LinearLayout bansListBox;
+    private AlertDialog bansDialog;
 
     // Chat lines (TeamTalk Plus style)
     private static final int LINE_CHANNEL = 0;
@@ -425,6 +447,9 @@ public class ServerActivity extends Activity implements
         tabMedia = findViewById(R.id.tabMedia);
         tabFiles = findViewById(R.id.tabFiles);
         tabStreaming = findViewById(R.id.tabStreaming);
+        tabManagement = findViewById(R.id.tabManagement);
+        tabScroll = findViewById(R.id.tabScroll);
+        tabBar = findViewById(R.id.tabBar);
         pageChannels = findViewById(R.id.pageChannels);
         pagePeople = findViewById(R.id.pagePeople);
         pageChat = findViewById(R.id.pageChat);
@@ -432,6 +457,8 @@ public class ServerActivity extends Activity implements
         pageMedia = findViewById(R.id.pageMedia);
         pageFiles = findViewById(R.id.pageFiles);
         pageStreaming = findViewById(R.id.pageStreaming);
+        pageManagement = findViewById(R.id.pageManagement);
+        managementBox = findViewById(R.id.managementBox);
         privateListPage = findViewById(R.id.privateListPage);
         privateChatPage = findViewById(R.id.privateChatPage);
         privateConvList = findViewById(R.id.privateConvList);
@@ -485,6 +512,9 @@ public class ServerActivity extends Activity implements
         eventHandler.registerOnCmdFileRemove(this, true);
         eventHandler.registerOnFileTransfer(this, true);
         eventHandler.registerOnUserStateChange(this, true);
+        eventHandler.registerOnCmdUserAccount(this, true);
+        eventHandler.registerOnCmdBannedUser(this, true);
+        eventHandler.registerOnCmdSuccess(this, true);
 
         findViewById(R.id.leaveButton).setOnClickListener(v -> finish());
         tabChat.setOnClickListener(v -> showTab(0));
@@ -494,6 +524,7 @@ public class ServerActivity extends Activity implements
         tabMedia.setOnClickListener(v -> showTab(4));
         tabFiles.setOnClickListener(v -> showTab(5));
         tabStreaming.setOnClickListener(v -> showTab(6));
+        tabManagement.setOnClickListener(v -> showTab(7));
         CallService.setListener(new CallService.Listener() {
             @Override
             public void onCallMuteToggle() {
@@ -548,6 +579,7 @@ public class ServerActivity extends Activity implements
         updateDeafenButton();
         showTab(1);
         rebuildAll();
+        tabScroll.post(this::sizeTabBar);
         handler.post(pollEvents);
 
         wantCall = true;
@@ -568,6 +600,8 @@ public class ServerActivity extends Activity implements
         handler.removeCallbacks(pollEvents);
         handler.removeCallbacks(reconnectTick);
         handler.removeCallbacks(streamTick);
+        accountsDialog = null;
+        bansDialog = null;
         if (ttclient != null) {
             try {
                 stopCamera();
@@ -649,6 +683,69 @@ public class ServerActivity extends Activity implements
 
     // ---- Top icon tabs and pages ----
 
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (tabScroll != null) {
+            tabScroll.post(this::sizeTabBar);
+        }
+    }
+
+    /** Makes exactly five icons fit on the screen at a time. */
+    private void sizeTabBar() {
+        if (tabScroll == null || tabBar == null) {
+            return;
+        }
+        int viewW = tabScroll.getWidth();
+        if (viewW <= 0) {
+            return;
+        }
+        int w = Math.max(dp(60), viewW / 5);
+        for (int i = 0; i < tabBar.getChildCount(); i++) {
+            View child = tabBar.getChildAt(i);
+            ViewGroup.LayoutParams lp = child.getLayoutParams();
+            if (lp != null && lp.width != w) {
+                lp.width = w;
+                child.setLayoutParams(lp);
+            }
+        }
+    }
+
+    /** Scrolls the icon bar quickly so the selected icon is in view. */
+    private void scrollTabIntoView(int index) {
+        if (tabScroll == null || tabBar == null) {
+            return;
+        }
+        View tab;
+        switch (index) {
+            case 0: tab = tabChat; break;
+            case 1: tab = tabChannels; break;
+            case 2: tab = tabPeople; break;
+            case 3: tab = tabPrivate; break;
+            case 4: tab = tabMedia; break;
+            case 5: tab = tabFiles; break;
+            case 6: tab = tabStreaming; break;
+            case 7: tab = tabManagement; break;
+            default: tab = null; break;
+        }
+        if (tab == null) {
+            return;
+        }
+        final View targetTab = tab;
+        tabScroll.post(() -> {
+            int max = Math.max(0, tabBar.getWidth() - tabScroll.getWidth());
+            int target = targetTab.getLeft()
+                    - (tabScroll.getWidth() - targetTab.getWidth()) / 2;
+            if (target < 0) {
+                target = 0;
+            }
+            if (target > max) {
+                target = max;
+            }
+            tabScroll.smoothScrollTo(target, 0);
+        });
+    }
+
     private void showTab(int index) {
         currentTab = index;
         pageChat.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
@@ -658,6 +755,7 @@ public class ServerActivity extends Activity implements
         pageMedia.setVisibility(index == 4 ? View.VISIBLE : View.GONE);
         pageFiles.setVisibility(index == 5 ? View.VISIBLE : View.GONE);
         pageStreaming.setVisibility(index == 6 ? View.VISIBLE : View.GONE);
+        pageManagement.setVisibility(index == 7 ? View.VISIBLE : View.GONE);
         int accent = 0xFF00D4AA;
         int dim = 0xFF888888;
         tabChat.setColorFilter(currentTab == 0 ? accent : dim);
@@ -667,6 +765,7 @@ public class ServerActivity extends Activity implements
         tabMedia.setColorFilter(currentTab == 4 ? accent : dim);
         tabFiles.setColorFilter(currentTab == 5 ? accent : dim);
         tabStreaming.setColorFilter(currentTab == 6 ? accent : dim);
+        tabManagement.setColorFilter(currentTab == 7 ? accent : dim);
         tabChat.setSelected(index == 0);
         tabChannels.setSelected(index == 1);
         tabPeople.setSelected(index == 2);
@@ -674,6 +773,8 @@ public class ServerActivity extends Activity implements
         tabMedia.setSelected(index == 4);
         tabFiles.setSelected(index == 5);
         tabStreaming.setSelected(index == 6);
+        tabManagement.setSelected(index == 7);
+        scrollTabIntoView(index);
         if (index == 0) {
             updateChatModeButtons();
             refreshChatList();
@@ -694,6 +795,8 @@ public class ServerActivity extends Activity implements
             rebuildFilesPage();
         } else if (index == 6) {
             rebuildStreamPage();
+        } else if (index == 7) {
+            rebuildManagementPage();
         }
     }
 
@@ -780,6 +883,26 @@ public class ServerActivity extends Activity implements
             return;
         }
         scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    /** Hides the on-screen keyboard after a message is sent. */
+    private void hideKeyboard() {
+        try {
+            InputMethodManager imm =
+                    (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            View focus = getCurrentFocus();
+            if (imm != null) {
+                if (focus != null) {
+                    imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
+                } else if (chatInput != null) {
+                    imm.hideSoftInputFromWindow(chatInput.getWindowToken(), 0);
+                }
+            }
+            if (focus != null) {
+                focus.clearFocus();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private void refreshChatList() {
@@ -962,6 +1085,7 @@ public class ServerActivity extends Activity implements
             appendPrivate("[private] Send failed");
         } else {
             privateInput.setText("");
+            hideKeyboard();
             playSound("message_self", "message_self");
         }
     }
@@ -1164,8 +1288,553 @@ public class ServerActivity extends Activity implements
             appendChat("[chat] Send failed");
         } else {
             chatInput.setText("");
+            hideKeyboard();
             playSound("message_self", "message_self");
         }
+    }
+
+    // ---- Server Management tab (from TeamTalk Plus) ----
+
+    private void rebuildManagementPage() {
+        if (managementBox == null) {
+            return;
+        }
+        managementBox.removeAllViews();
+        TextView title = new TextView(this);
+        title.setText("Server Management");
+        title.setTextColor(0xFF00D4AA);
+        title.setTextSize(18);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setPadding(0, 0, 0, dp(10));
+        managementBox.addView(title);
+
+        if (!loggedIn) {
+            addManageHint("Connect to a server first.");
+            return;
+        }
+        boolean admin = (myUserType & UserType.USERTYPE_ADMIN) != 0;
+        boolean canEditProps = (myUserRights & UserRight.USERRIGHT_UPDATE_SERVERPROPERTIES) != 0;
+        boolean canBan = (myUserRights & UserRight.USERRIGHT_BAN_USERS) != 0;
+
+        addManageButton("Server Information",
+                canEditProps ? "View and change the server name and message of the day"
+                        : "View the server name and message of the day",
+                this::showServerProperties);
+        if (admin) {
+            addManageButton("User Accounts",
+                    "Create, change or delete server user accounts",
+                    this::showUserAccounts);
+        } else {
+            addManageHint("User accounts are available to server admins only.");
+        }
+        if (canBan) {
+            addManageButton("Server Banned Users",
+                    "View and remove server bans",
+                    this::showBannedUsers);
+        } else {
+            addManageHint("Banned users are available to users with the ban right only.");
+        }
+    }
+
+    private void addManageHint(String text) {
+        TextView hint = new TextView(this);
+        hint.setText(text);
+        hint.setTextColor(0xFF888888);
+        hint.setTextSize(12);
+        hint.setPadding(dp(4), dp(8), dp(4), dp(8));
+        managementBox.addView(hint);
+    }
+
+    private void addManageButton(String label, String sub, Runnable onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setBackgroundResource(R.drawable.bg_card);
+        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setContentDescription(label + ". " + sub);
+        TextView l = new TextView(this);
+        l.setText(label);
+        l.setTextColor(0xFFE0E0E0);
+        l.setTextSize(15);
+        l.setTypeface(null, Typeface.BOLD);
+        l.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(l);
+        TextView s = new TextView(this);
+        s.setText(sub);
+        s.setTextColor(0xFF888888);
+        s.setTextSize(12);
+        s.setPadding(0, dp(2), 0, 0);
+        s.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(s);
+        row.setOnClickListener(v -> onClick.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        managementBox.addView(row, lp);
+    }
+
+    private EditText manageInput(LinearLayout box, String hint, String value, boolean enabled) {
+        TextView label = new TextView(this);
+        label.setText(hint);
+        label.setTextColor(0xFF888888);
+        label.setTextSize(12);
+        label.setPadding(0, dp(8), 0, 0);
+        box.addView(label);
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setContentDescription(hint);
+        e.setText(value == null ? "" : value);
+        e.setTextColor(0xFFE0E0E0);
+        e.setHintTextColor(0xFF888888);
+        e.setTextSize(13);
+        e.setBackgroundResource(R.drawable.bg_input);
+        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+        e.setInputType(InputType.TYPE_CLASS_TEXT);
+        e.setSingleLine(true);
+        e.setEnabled(enabled);
+        box.addView(e, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return e;
+    }
+
+    private static int parseIntOrZero(String s) {
+        try {
+            return Integer.parseInt(s == null ? "" : s.trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void showServerProperties() {
+        if (ttclient == null || !loggedIn) {
+            Toast.makeText(this, "Connect to a server first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ServerProperties props = new ServerProperties();
+        if (!ttclient.getServerProperties(props)) {
+            Toast.makeText(this, "Server information is not available.",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final boolean canEdit =
+                (myUserRights & UserRight.USERRIGHT_UPDATE_SERVERPROPERTIES) != 0;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), dp(10));
+
+        final EditText nameEd = manageInput(box, "Server name",
+                nullToEmpty(props.szServerName), canEdit);
+        final EditText motdEd = manageInput(box, "Message of the day",
+                nullToEmpty(props.szMOTD), canEdit);
+        motdEd.setSingleLine(false);
+        motdEd.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        final EditText maxEd = manageInput(box, "Max users (0 = no limit)",
+                String.valueOf(Math.max(0, props.nMaxUsers)), canEdit);
+        maxEd.setInputType(InputType.TYPE_CLASS_NUMBER);
+
+        ScrollView propsScroll = new ScrollView(this);
+        propsScroll.addView(box);
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("Server Information")
+                .setView(propsScroll)
+                .setNegativeButton(canEdit ? "Cancel" : "Close", null);
+        if (canEdit) {
+            b.setPositiveButton("Save", (d, w) -> {
+                if (ttclient == null || !loggedIn) {
+                    return;
+                }
+                ServerProperties update = new ServerProperties();
+                if (!ttclient.getServerProperties(update)) {
+                    return;
+                }
+                update.szServerName = nameEd.getText().toString().trim();
+                update.szMOTD = motdEd.getText().toString();
+                update.nMaxUsers = Math.max(0, parseIntOrZero(maxEd.getText().toString()));
+                int id = ttclient.doUpdateServer(update);
+                if (id > 0) {
+                    appendChat("[management] Server information saved");
+                    Toast.makeText(this, "Server information saved", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, "Could not save server information",
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+        b.show();
+    }
+
+    // ---- User accounts ----
+
+    private void showUserAccounts() {
+        if (ttclient == null || !loggedIn) {
+            Toast.makeText(this, "Connect to a server first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if ((myUserType & UserType.USERTYPE_ADMIN) == 0) {
+            Toast.makeText(this, "Only server admins can manage user accounts.",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        userAccounts.clear();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(8), dp(12), dp(8));
+        accountsListBox = box;
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        accountsDialog = new AlertDialog.Builder(this)
+                .setTitle("User Accounts")
+                .setView(sv)
+                .setNegativeButton("Close", null)
+                .setNeutralButton("Add Account", null)
+                .create();
+        accountsDialog.setOnDismissListener(d -> {
+            accountsDialog = null;
+            accountsListBox = null;
+        });
+        accountsDialog.setOnShowListener(d -> {
+            if (accountsDialog != null) {
+                accountsDialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+                        .setOnClickListener(v -> {
+                            UserAccount acc = new UserAccount();
+                            acc.uUserType = UserType.USERTYPE_DEFAULT;
+                            acc.uUserRights = defaultAccountRights();
+                            showUserAccountEdit(acc, true);
+                        });
+            }
+        });
+        accountsDialog.show();
+        refreshAccountsDialog();
+        int id = ttclient.doListUserAccounts(0, 1000000);
+        if (id <= 0) {
+            Toast.makeText(this, "Could not load user accounts", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static int defaultAccountRights() {
+        return UserRight.USERRIGHT_MULTI_LOGIN
+                | UserRight.USERRIGHT_VIEW_ALL_USERS
+                | UserRight.USERRIGHT_CREATE_TEMPORARY_CHANNEL
+                | UserRight.USERRIGHT_TEXTMESSAGE_CHANNEL
+                | UserRight.USERRIGHT_TEXTMESSAGE_USER
+                | UserRight.USERRIGHT_UPLOAD_FILES
+                | UserRight.USERRIGHT_DOWNLOAD_FILES
+                | UserRight.USERRIGHT_TRANSMIT_VOICE
+                | UserRight.USERRIGHT_TRANSMIT_VIDEOCAPTURE
+                | UserRight.USERRIGHT_TRANSMIT_DESKTOP
+                | UserRight.USERRIGHT_TRANSMIT_MEDIAFILE_AUDIO
+                | UserRight.USERRIGHT_TRANSMIT_MEDIAFILE_VIDEO;
+    }
+
+    private void refreshAccountsDialog() {
+        if (accountsListBox == null || accountsDialog == null || !accountsDialog.isShowing()) {
+            return;
+        }
+        accountsListBox.removeAllViews();
+        if (userAccounts.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("No user accounts listed yet.");
+            empty.setTextColor(0xFF888888);
+            empty.setTextSize(13);
+            empty.setPadding(dp(8), dp(16), dp(8), dp(16));
+            accountsListBox.addView(empty);
+            return;
+        }
+        List<UserAccount> sorted = new ArrayList<>(userAccounts);
+        Collections.sort(sorted, (a, b) -> {
+            String n1 = nullToEmpty(a.szUsername);
+            String n2 = nullToEmpty(b.szUsername);
+            return n1.compareToIgnoreCase(n2);
+        });
+        for (final UserAccount acc : sorted) {
+            boolean admin = (acc.uUserType & UserType.USERTYPE_ADMIN) != 0;
+            String username = nullToEmpty(acc.szUsername);
+            String type = admin ? "Administrator" : "Default user";
+            String note = nullToEmpty(acc.szNote);
+            String desc = username + ", " + type + (note.isEmpty() ? "" : ", " + note);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setBackgroundResource(R.drawable.bg_list_item);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            row.setMinimumHeight(dp(48));
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setContentDescription(desc);
+            TextView n = new TextView(this);
+            n.setText(username);
+            n.setTextColor(0xFFE0E0E0);
+            n.setTextSize(14);
+            n.setTypeface(null, Typeface.BOLD);
+            n.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(n);
+            TextView s = new TextView(this);
+            s.setText(type + (note.isEmpty() ? "" : "  \u2014  " + note));
+            s.setTextColor(0xFF888888);
+            s.setTextSize(12);
+            s.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(s);
+            row.setOnClickListener(v -> showAccountOptions(acc));
+            accountsListBox.addView(row);
+        }
+    }
+
+    private void showAccountOptions(final UserAccount acc) {
+        String username = nullToEmpty(acc.szUsername);
+        new AlertDialog.Builder(this)
+                .setTitle(username)
+                .setItems(new String[]{"Edit Account", "Delete Account"}, (d, which) -> {
+                    if (which == 0) {
+                        showUserAccountEdit(acc, false);
+                    } else {
+                        confirmDeleteAccount(acc);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmDeleteAccount(final UserAccount acc) {
+        final String username = nullToEmpty(acc.szUsername);
+        new AlertDialog.Builder(this)
+                .setTitle("Delete Account")
+                .setMessage("Delete the user account \"" + username + "\"?")
+                .setPositiveButton("Delete", (d, w) -> {
+                    int id = ttclient == null ? 0 : ttclient.doDeleteUserAccount(username);
+                    if (id > 0) {
+                        userAccounts.remove(acc);
+                        refreshAccountsDialog();
+                        appendChat("[management] Deleted user account " + username);
+                        Toast.makeText(this, "User account deleted", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, "Could not delete the user account",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showUserAccountEdit(final UserAccount existing, final boolean isNew) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), dp(10));
+        final EditText userEd = manageInput(box, "Username",
+                isNew ? "" : nullToEmpty(existing.szUsername), isNew);
+        final EditText passEd = manageInput(box, "Password",
+                nullToEmpty(existing.szPassword), true);
+        passEd.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        passEd.setSingleLine(true);
+        final EditText noteEd = manageInput(box, "Note (optional)",
+                nullToEmpty(existing.szNote), true);
+        final EditText chanEd = manageInput(box, "Initial channel (optional)",
+                nullToEmpty(existing.szInitChannel), true);
+        final int[] type = {(existing.uUserType & UserType.USERTYPE_ADMIN) != 0
+                ? UserType.USERTYPE_ADMIN : UserType.USERTYPE_DEFAULT};
+        final TextView typeRow = new TextView(this);
+        typeRow.setText("Account type: "
+                + (type[0] == UserType.USERTYPE_ADMIN ? "Administrator" : "Default user"));
+        typeRow.setTextColor(0xFF00D4AA);
+        typeRow.setTextSize(13);
+        typeRow.setBackgroundResource(R.drawable.bg_input);
+        typeRow.setPadding(dp(12), dp(10), dp(12), dp(10));
+        typeRow.setClickable(true);
+        typeRow.setFocusable(true);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(8);
+        box.addView(typeRow, tlp);
+        typeRow.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Account type")
+                .setSingleChoiceItems(new String[]{"Default user", "Administrator"},
+                        type[0] == UserType.USERTYPE_ADMIN ? 1 : 0, (d, which) -> {
+                            type[0] = which == 1
+                                    ? UserType.USERTYPE_ADMIN : UserType.USERTYPE_DEFAULT;
+                            typeRow.setText("Account type: " + (which == 1
+                                    ? "Administrator" : "Default user"));
+                            d.dismiss();
+                        })
+                .show());
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        new AlertDialog.Builder(this)
+                .setTitle(isNew ? "Add User Account" : "Edit User Account")
+                .setView(sv)
+                .setPositiveButton("Save", (d, w) -> saveUserAccount(existing, isNew,
+                        userEd, passEd, noteEd, chanEd, type[0]))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void saveUserAccount(UserAccount existing, boolean isNew, EditText userEd,
+                                 EditText passEd, EditText noteEd, EditText chanEd, int userType) {
+        if (ttclient == null || !loggedIn) {
+            return;
+        }
+        String username = userEd.getText().toString().trim();
+        if (username.isEmpty()) {
+            Toast.makeText(this, "The username is required.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        UserAccount acc = new UserAccount();
+        if (!isNew) {
+            acc.copy(existing);
+        } else {
+            acc.uUserRights = defaultAccountRights();
+        }
+        acc.szUsername = username;
+        acc.szPassword = passEd.getText().toString();
+        acc.uUserType = userType;
+        acc.szNote = noteEd.getText().toString().trim();
+        acc.szInitChannel = chanEd.getText().toString().trim();
+        if (isNew) {
+            int id = ttclient.doNewUserAccount(acc);
+            if (id > 0) {
+                userAccounts.add(acc);
+                refreshAccountsDialog();
+                appendChat("[management] Created user account " + username);
+                Toast.makeText(this, "User account created", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Could not create the user account",
+                        Toast.LENGTH_SHORT).show();
+            }
+        } else {
+            // The Java SDK has no update call, so replace the account.
+            int id = ttclient.doDeleteUserAccount(nullToEmpty(existing.szUsername));
+            if (id > 0) {
+                pendingAccountDeleteCmdId = id;
+                pendingAccountAfterDelete = acc;
+                Toast.makeText(this, "Saving account...", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Could not update the user account",
+                        Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    // ---- Server bans ----
+
+    private void showBannedUsers() {
+        if (ttclient == null || !loggedIn) {
+            Toast.makeText(this, "Connect to a server first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        bannedUsers.clear();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(8), dp(12), dp(8));
+        bansListBox = box;
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        bansDialog = new AlertDialog.Builder(this)
+                .setTitle("Server Banned Users")
+                .setView(sv)
+                .setNegativeButton("Close", null)
+                .create();
+        bansDialog.setOnDismissListener(d -> {
+            bansDialog = null;
+            bansListBox = null;
+        });
+        bansDialog.show();
+        refreshBansDialog();
+        int id = ttclient.doListBans(0, 0, 1000000);
+        if (id <= 0) {
+            Toast.makeText(this, "Could not load banned users", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void refreshBansDialog() {
+        if (bansListBox == null || bansDialog == null || !bansDialog.isShowing()) {
+            return;
+        }
+        bansListBox.removeAllViews();
+        if (bannedUsers.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("No banned users.");
+            empty.setTextColor(0xFF888888);
+            empty.setTextSize(13);
+            empty.setPadding(dp(8), dp(16), dp(8), dp(16));
+            bansListBox.addView(empty);
+            return;
+        }
+        for (final BannedUser b : new ArrayList<>(bannedUsers)) {
+            String nick = nullToEmpty(b.szNickname);
+            String user = nullToEmpty(b.szUsername);
+            String ip = nullToEmpty(b.szIPAddress);
+            String channel = nullToEmpty(b.szChannelPath);
+            String owner = nullToEmpty(b.szOwner);
+            String time = nullToEmpty(b.szBanTime);
+            StringBuilder sb = new StringBuilder();
+            if (!nick.isEmpty()) {
+                sb.append(nick);
+                if (!user.isEmpty()) {
+                    sb.append(" (").append(user).append(")");
+                }
+            } else if (!user.isEmpty()) {
+                sb.append(user);
+            } else {
+                sb.append("Banned user");
+            }
+            if (!ip.isEmpty()) {
+                sb.append(", IP ").append(ip);
+            }
+            if (!channel.isEmpty()) {
+                sb.append(", channel ").append(channel);
+            }
+            if (!owner.isEmpty()) {
+                sb.append(", by ").append(owner);
+            }
+            if (!time.isEmpty()) {
+                sb.append(", ").append(time);
+            }
+            String desc = sb.toString();
+            TextView row = new TextView(this);
+            row.setText(desc);
+            row.setTextColor(0xFFE0E0E0);
+            row.setTextSize(13);
+            row.setBackgroundResource(R.drawable.bg_list_item);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            row.setMinimumHeight(dp(48));
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setContentDescription(desc);
+            row.setOnClickListener(v -> confirmUnban(b));
+            bansListBox.addView(row);
+        }
+    }
+
+    private void confirmUnban(final BannedUser b) {
+        String who = !nullToEmpty(b.szNickname).isEmpty() ? b.szNickname
+                : (!nullToEmpty(b.szIPAddress).isEmpty() ? b.szIPAddress
+                        : nullToEmpty(b.szUsername));
+        new AlertDialog.Builder(this)
+                .setTitle("Remove ban")
+                .setMessage("Remove the ban for " + who + "?")
+                .setPositiveButton("Remove Ban", (d, w) -> {
+                    int id = ttclient == null ? 0 : ttclient.doUnBanUserEx(b);
+                    if (id > 0) {
+                        bannedUsers.remove(b);
+                        refreshBansDialog();
+                        appendChat("[management] Removed ban for " + who);
+                        Toast.makeText(this, "Ban removed", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, "Could not remove the ban",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static boolean sameBan(BannedUser a, BannedUser b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        return nullToEmpty(a.szIPAddress).equalsIgnoreCase(nullToEmpty(b.szIPAddress))
+                && nullToEmpty(a.szUsername).equalsIgnoreCase(nullToEmpty(b.szUsername))
+                && nullToEmpty(a.szChannelPath).equalsIgnoreCase(nullToEmpty(b.szChannelPath))
+                && nullToEmpty(a.szNickname).equalsIgnoreCase(nullToEmpty(b.szNickname));
     }
 
     // ---- Voice controls ----
@@ -1501,18 +2170,34 @@ public class ServerActivity extends Activity implements
                 return;
             }
             VideoFormat fmt = pickVideoFormat(dev);
-            // Android needs the camera service type before the camera opens.
+            // Android needs the camera foreground service type before the camera opens.
             CallService.setCameraOn(this, true);
+            if (!CallService.isActive()) {
+                CallService.start(this, serverLabel);
+                handler.postDelayed(() -> openCamera(dev, fmt), 500);
+                return;
+            }
+            openCamera(dev, fmt);
+        } catch (Throwable t) {
+            Toast.makeText(this, "Camera failed: " + t.getMessage(),
+                    Toast.LENGTH_LONG).show();
+            stopCamera();
+        }
+    }
+
+    private void openCamera(VideoCaptureDevice dev, VideoFormat fmt) {
+        if (ttclient == null || !loggedIn || myChannelId <= 0 || cameraOn) {
+            CallService.setCameraOn(this, false);
+            return;
+        }
+        try {
             if (!ttclient.initVideoCaptureDevice(dev.szDeviceID, fmt)) {
                 CallService.setCameraOn(this, false);
                 Toast.makeText(this, "Camera could not start.", Toast.LENGTH_LONG).show();
                 return;
             }
-            VideoCodec codec = new VideoCodec();
-            codec.nCodec = dk.bearware.Codec.WEBM_VP8_CODEC;
-            if (codec.webm_vp8 != null) {
-                codec.webm_vp8.nRcTargetBitrate = 500000;
-            }
+            // Same VP8 defaults as the official TeamTalk Android app: 256 kbit/s, realtime.
+            VideoCodec codec = new VideoCodec(true);
             if (!ttclient.startVideoCaptureTransmission(codec)) {
                 try {
                     ttclient.closeVideoCaptureDevice();
@@ -1526,10 +2211,30 @@ public class ServerActivity extends Activity implements
             appendChat("[camera] Camera is on");
             updateCallButtons();
             rebuildMediaPage();
+            handler.postDelayed(this::verifyCameraStarted, 3000);
         } catch (Throwable t) {
             Toast.makeText(this, "Camera failed: " + t.getMessage(),
                     Toast.LENGTH_LONG).show();
             stopCamera();
+        }
+    }
+
+    /** Turns the camera state off if the TeamTalk library did not keep video capture on. */
+    private void verifyCameraStarted() {
+        if (!cameraOn || ttclient == null) {
+            return;
+        }
+        int flags = 0;
+        try {
+            flags = ttclient.getFlags();
+        } catch (Throwable ignored) {
+        }
+        boolean tx = (flags & ClientFlag.CLIENT_TX_VIDEOCAPTURE) != 0;
+        boolean ready = (flags & ClientFlag.CLIENT_VIDEOCAPTURE_READY) != 0;
+        if (!tx && !ready) {
+            stopCamera();
+            appendChat("[camera] Camera could not start");
+            Toast.makeText(this, "Camera could not start.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1633,13 +2338,23 @@ public class ServerActivity extends Activity implements
     }
 
     private void startScreenShare(int resultCode, Intent data) {
+        CallService.setScreenOn(this, true);
+        if (!CallService.isActive()) {
+            CallService.start(this, serverLabel);
+            handler.postDelayed(() -> beginScreenShare(resultCode, data), 800);
+            return;
+        }
+        beginScreenShare(resultCode, data);
+    }
+
+    private void beginScreenShare(int resultCode, Intent data) {
         try {
             MediaProjectionManager mpm =
                     (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             if (mpm == null) {
+                CallService.setScreenOn(this, false);
                 return;
             }
-            CallService.setScreenOn(this, true);
             mediaProjection = mpm.getMediaProjection(resultCode, data);
             if (mediaProjection == null) {
                 CallService.setScreenOn(this, false);
@@ -1647,6 +2362,13 @@ public class ServerActivity extends Activity implements
                         Toast.LENGTH_SHORT).show();
                 return;
             }
+            // Android 14 and newer require the callback before the virtual display.
+            mediaProjection.registerCallback(new MediaProjection.Callback() {
+                @Override
+                public void onStop() {
+                    stopScreenShare();
+                }
+            }, handler);
             DisplayMetrics dm = getResources().getDisplayMetrics();
             int dw = 640;
             int dh = Math.max(2, Math.round(dm.heightPixels
@@ -1658,12 +2380,6 @@ public class ServerActivity extends Activity implements
                     dw, dh, Math.max(1, dm.densityDpi),
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                     screenReader.getSurface(), null, handler);
-            mediaProjection.registerCallback(new MediaProjection.Callback() {
-                @Override
-                public void onStop() {
-                    stopScreenShare();
-                }
-            }, handler);
             screenSharing = true;
             lastScreenFrameAt = 0;
             appendChat("[screen] Screen sharing started");
@@ -4047,15 +4763,8 @@ public class ServerActivity extends Activity implements
     }
 
     private VideoCodec streamVideoCodec() {
-        VideoCodec vc = new VideoCodec();
-        vc.nCodec = dk.bearware.Codec.WEBM_VP8_CODEC;
-        try {
-            if (vc.webm_vp8 != null) {
-                vc.webm_vp8.nRcTargetBitrate = 500000;
-            }
-        } catch (Throwable ignored) {
-        }
-        return vc;
+        // Same VP8 defaults as the official TeamTalk Android app: 256 kbit/s, realtime.
+        return new VideoCodec(true);
     }
 
     private void startMediaStream(Uri uri) {
@@ -4209,6 +4918,22 @@ public class ServerActivity extends Activity implements
         myChannelId = 0;
         handRaised = false;
         raisedHands.clear();
+        userAccounts.clear();
+        bannedUsers.clear();
+        if (accountsDialog != null) {
+            try {
+                accountsDialog.dismiss();
+            } catch (Throwable ignored) {
+            }
+            accountsDialog = null;
+        }
+        if (bansDialog != null) {
+            try {
+                bansDialog.dismiss();
+            } catch (Throwable ignored) {
+            }
+            bansDialog = null;
+        }
         updateCallButtons();
         users.clear();
         channels.clear();
@@ -4270,6 +4995,9 @@ public class ServerActivity extends Activity implements
             joinConfiguredChannel();
         } else {
             setStatus("Logged in. Tap a channel to join.");
+        }
+        if (currentTab == 7) {
+            rebuildManagementPage();
         }
     }
 
@@ -4440,6 +5168,76 @@ public class ServerActivity extends Activity implements
                     msg.nFromUserID));
             if (!mine) {
                 playSound("channel_message", "channel_message");
+            }
+        }
+    }
+
+    @Override
+    public void onCmdUserAccount(UserAccount useraccount) {
+        if (useraccount == null || useraccount.szUsername == null) {
+            return;
+        }
+        boolean found = false;
+        for (int i = 0; i < userAccounts.size(); i++) {
+            if (nullToEmpty(userAccounts.get(i).szUsername)
+                    .equalsIgnoreCase(useraccount.szUsername)) {
+                userAccounts.set(i, useraccount);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            userAccounts.add(useraccount);
+        }
+        refreshAccountsDialog();
+    }
+
+    @Override
+    public void onCmdBannedUser(BannedUser banneduser) {
+        if (banneduser == null) {
+            return;
+        }
+        boolean found = false;
+        for (BannedUser b : bannedUsers) {
+            if (sameBan(b, banneduser)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            bannedUsers.add(banneduser);
+        }
+        refreshBansDialog();
+    }
+
+    @Override
+    public void onCmdSuccess(int cmdId) {
+        if (pendingAccountDeleteCmdId > 0 && cmdId == pendingAccountDeleteCmdId) {
+            pendingAccountDeleteCmdId = 0;
+            UserAccount acc = pendingAccountAfterDelete;
+            pendingAccountAfterDelete = null;
+            if (acc == null || ttclient == null) {
+                return;
+            }
+            int id = 0;
+            try {
+                id = ttclient.doNewUserAccount(acc);
+            } catch (Throwable ignored) {
+            }
+            if (id > 0) {
+                for (int i = userAccounts.size() - 1; i >= 0; i--) {
+                    if (nullToEmpty(userAccounts.get(i).szUsername)
+                            .equalsIgnoreCase(nullToEmpty(acc.szUsername))) {
+                        userAccounts.remove(i);
+                    }
+                }
+                userAccounts.add(acc);
+                refreshAccountsDialog();
+                appendChat("[management] Updated user account " + acc.szUsername);
+                Toast.makeText(this, "User account updated", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Could not update the user account",
+                        Toast.LENGTH_SHORT).show();
             }
         }
     }

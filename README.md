@@ -70,6 +70,34 @@ When an effect is on, ColliderTalk captures the microphone itself, runs the effe
 and sends the audio to the TeamTalk library with its custom audio input call. The
 Normal setting uses the normal TeamTalk microphone path.
 
+## Top icon bar
+
+The top icon bar on the server screen scrolls left and right. Five icons fit on
+the screen at a time:
+
+- First screen: Chat, Channels, People, Private Messages, Files.
+- Scroll to see: Media, Streaming, Server Management.
+
+Tapping an icon opens its page and scrolls the icon bar quickly to that icon.
+
+## Server Management
+
+The last icon on the server screen is **Server Management**. It has the same
+server tools as TeamTalk Plus:
+
+- **Server Information**: view the server name, message of the day and max users.
+  Users with the server properties right can change and save them.
+- **User Accounts**: list, add, edit and delete user accounts. This shows for
+  server admins only.
+- **Server Banned Users**: view bans and remove a ban. This shows for users with
+  the ban right only.
+
+## Password privacy
+
+Passwords are never shown as text, the same as Windows ColliderTalk. Server,
+monitor, media bot, channel and user account password boxes always hide the
+password.
+
 ## Screen reader support (TalkBack)
 
 ColliderTalk works with TalkBack and other Android screen readers:
@@ -82,6 +110,7 @@ ColliderTalk works with TalkBack and other Android screen readers:
   username, password, channel).
 - Server cards, chat rows, voice tiles, settings rows and selectors are read as
   one item, and selected tabs are marked as selected.
+- Server Management buttons, user account rows and ban rows are read as one item.
 
 ## Transfer from TeamTalk
 
@@ -97,7 +126,7 @@ TeamTalk app must export its server list first:
 
 ## Not in this build yet
 
-- Record button; encryption (TLS) UI for the main server screen; voice effects;
+- Record button; encryption (TLS) UI for the main server screen;
   desktop view; DJ mode and Premium features of Parekoy.
 
 ## Monitor and your own login

@@ -80,93 +80,106 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Top icon tabs: Chat, Channels, People, Private Messages, Media, Files, Streaming -->
-    <LinearLayout
+    <!-- Top icon tabs: scrollable. Five icons fit on the screen at a time. -->
+    <HorizontalScrollView
+        android:id="@+id/tabScroll"
         android:layout_width="match_parent"
         android:layout_height="44dp"
         android:background="@color/bg_secondary"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="4dp"
-        android:paddingEnd="4dp">
+        android:fillViewport="false"
+        android:horizontalScrollBarEnabled="false"
+        android:scrollbars="none">
 
-        <ImageButton
-            android:id="@+id/tabChat"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:id="@+id/tabBar"
+            android:layout_width="wrap_content"
             android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@android:color/transparent"
-            android:contentDescription="Chat Messages"
-            android:padding="10dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_chat" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp">
 
-        <ImageButton
-            android:id="@+id/tabChannels"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@android:color/transparent"
-            android:contentDescription="Channels"
-            android:padding="10dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_folder" />
+            <ImageButton
+                android:id="@+id/tabChat"
+                android:layout_width="72dp"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:contentDescription="Chat Messages"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_chat" />
 
-        <ImageButton
-            android:id="@+id/tabPeople"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@android:color/transparent"
-            android:contentDescription="People in the voice channel"
-            android:padding="10dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_people" />
+            <ImageButton
+                android:id="@+id/tabChannels"
+                android:layout_width="72dp"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:contentDescription="Channels"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_folder" />
 
-        <ImageButton
-            android:id="@+id/tabPrivate"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@android:color/transparent"
-            android:contentDescription="Private Messages"
-            android:padding="10dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_person" />
+            <ImageButton
+                android:id="@+id/tabPeople"
+                android:layout_width="72dp"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:contentDescription="People in the voice channel"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_people" />
 
-        <ImageButton
-            android:id="@+id/tabMedia"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@android:color/transparent"
-            android:contentDescription="Media"
-            android:padding="10dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_tab_media" />
+            <ImageButton
+                android:id="@+id/tabPrivate"
+                android:layout_width="72dp"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:contentDescription="Private Messages"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_person" />
 
-        <ImageButton
-            android:id="@+id/tabFiles"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@android:color/transparent"
-            android:contentDescription="Files"
-            android:padding="10dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_tab_files" />
+            <ImageButton
+                android:id="@+id/tabFiles"
+                android:layout_width="72dp"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:contentDescription="Files"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_tab_files" />
 
-        <ImageButton
-            android:id="@+id/tabStreaming"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@android:color/transparent"
-            android:contentDescription="Streaming"
-            android:padding="10dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_wifi" />
-    </LinearLayout>
+            <ImageButton
+                android:id="@+id/tabMedia"
+                android:layout_width="72dp"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:contentDescription="Media"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_tab_media" />
+
+            <ImageButton
+                android:id="@+id/tabStreaming"
+                android:layout_width="72dp"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:contentDescription="Streaming"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_wifi" />
+
+            <ImageButton
+                android:id="@+id/tabManagement"
+                android:layout_width="72dp"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:contentDescription="Server Management"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_settings" />
+        </LinearLayout>
+    </HorizontalScrollView>
 
     <View
         android:layout_width="match_parent"
@@ -683,6 +696,22 @@
 
             <LinearLayout
                 android:id="@+id/streamBox"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp" />
+        </ScrollView>
+
+        <!-- Server Management: server information, user accounts and bans (like TeamTalk Plus) -->
+        <ScrollView
+            android:id="@+id/pageManagement"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/bg_secondary"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/managementBox"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
