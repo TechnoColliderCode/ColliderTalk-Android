@@ -83,15 +83,24 @@ The new page also slides in fast, and its list starts at the top.
 
 ## Viewing cameras
 
-The app can now show the camera video of other users in the channel:
+Other users' cameras show live on the **People** page. When a user in your
+channel turns on the camera, a live camera tile appears at the top of People.
+Tap the tile to open the video in a big window with a **Close** button.
 
-- Open the **People** icon. A user with the camera on shows **Camera on**.
-  Tap that user to watch the camera.
-- Open the **Media** icon. Tap **Watch camera** on a Camera row.
+You can also watch a camera from these places:
+
+- The **People** tile shows **Camera on**. Tap the user to watch the camera.
+- The **Media** icon shows a Camera row. Tap **Watch camera**.
 - In user properties, tap **Watch camera** when the user has the camera on.
 
-The video opens in a window with a **Close** button. It closes by itself when
-the connection is lost.
+The video closes by itself when the connection is lost.
+
+## Direct message notifications
+
+When another user sends you a private message, the app shows a system
+notification with the sender name and the message. Tap the notification to
+open that conversation. The notification goes away when you open the chat.
+Android 13 and newer asks for notification permission on first start.
 
 ## Server Management
 

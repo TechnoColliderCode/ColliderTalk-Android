@@ -3,6 +3,10 @@ package com.technocollider.collidertalk;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -264,6 +268,26 @@ public class ServerActivity extends Activity implements
             handler.postDelayed(this, 66);
         }
     };
+    private boolean activityResumed = false;
+    private int pendingPrivateOpen = 0;
+
+    // Live camera strip on the People page
+    private View liveVideoScroll;
+    private LinearLayout liveVideoBox;
+    private final List<Integer> liveVideoIds = new ArrayList<>();
+    private final Map<Integer, ImageView> liveVideoViews = new HashMap<>();
+    private final Map<Integer, Bitmap> liveVideoBitmaps = new HashMap<>();
+    private boolean liveVideoRunning = false;
+    private final Runnable liveVideoTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!liveVideoRunning) {
+                return;
+            }
+            updateLiveVideos();
+            handler.postDelayed(this, 120);
+        }
+    };
 
     // Server Management (from TeamTalk Plus)
     private final List<UserAccount> userAccounts = new ArrayList<>();
@@ -395,8 +419,37 @@ public class ServerActivity extends Activity implements
     @Override
     protected void onResume() {
         super.onResume();
+        activityResumed = true;
         // Android can drop the socket while the app is in the background. Log back in at once.
         ensureReconnect();
+        if (currentTab == 2) {
+            refreshLiveVideosLayout();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        activityResumed = false;
+        stopLiveVideos();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent == null) {
+            return;
+        }
+        int uid = intent.getIntExtra("open_private_user", 0);
+        if (uid > 0) {
+            if (loggedIn) {
+                showTab(3);
+                openPrivateChat(uid);
+            } else {
+                pendingPrivateOpen = uid;
+            }
+        }
     }
 
     public static Intent newIntent(Context ctx, ServerStore.ServerEntry e) {
@@ -451,6 +504,8 @@ public class ServerActivity extends Activity implements
         chatList = findViewById(R.id.chatList);
         channelList = findViewById(R.id.channelList);
         voiceGrid = findViewById(R.id.voiceGrid);
+        liveVideoScroll = findViewById(R.id.liveVideoScroll);
+        liveVideoBox = findViewById(R.id.liveVideoBox);
         chatInput = findViewById(R.id.chatInput);
         chatScroll = findViewById(R.id.chatScroll);
         micButton = findViewById(R.id.micButton);
@@ -603,6 +658,8 @@ public class ServerActivity extends Activity implements
         updateDeafenButton();
         showTab(1);
         rebuildAll();
+        pendingPrivateOpen = getIntent() == null ? 0
+                : getIntent().getIntExtra("open_private_user", 0);
         tabScroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if ((r - l) != (or - ol)) {
                 sizeTabBar();
@@ -638,6 +695,10 @@ public class ServerActivity extends Activity implements
             }
         }
         stopWatchingUserVideo();
+        stopLiveVideos();
+        liveVideoIds.clear();
+        liveVideoViews.clear();
+        liveVideoBitmaps.clear();
         if (ttclient != null) {
             try {
                 stopCamera();
@@ -855,6 +916,9 @@ public class ServerActivity extends Activity implements
         if (index != 0 && index != 3) {
             scrollPageToTop(pageForIndex(index));
         }
+        if (index != 2) {
+            stopLiveVideos();
+        }
         if (previousTab != index) {
             View page = pageForIndex(index);
             if (page != null) {
@@ -888,6 +952,7 @@ public class ServerActivity extends Activity implements
             rebuildChannelList();
         } else if (index == 2) {
             rebuildVoiceGrid();
+            refreshLiveVideosLayout();
         } else if (index == 3) {
             if (privateChatOpen && privateTargetId > 0) {
                 openPrivateChat(privateTargetId);
@@ -973,6 +1038,17 @@ public class ServerActivity extends Activity implements
             privateLines.put(userId, list);
         }
         return list;
+    }
+
+    /** True if the last line is the same message we just added after sending it. */
+    private boolean isRecentOwnPrivateLine(int uid, String text, long now) {
+        List<ChatLine> list = privateLines.get(uid);
+        if (list == null || list.isEmpty() || text == null) {
+            return false;
+        }
+        ChatLine last = list.get(list.size() - 1);
+        return last.kind == LINE_PRIVATE && last.mine && text.equals(last.text)
+                && Math.abs(now - last.time) < 10000;
     }
 
     private void appendPrivate(String line) {
@@ -1190,6 +1266,8 @@ public class ServerActivity extends Activity implements
         if (cmdid <= 0) {
             appendPrivate("[private] Send failed");
         } else {
+            addPrivateLine(privateTargetId, new ChatLine(LINE_PRIVATE, true, "You", text,
+                    System.currentTimeMillis(), ttclient.getMyUserID()));
             privateInput.setText("");
             hideKeyboard();
             playSound("message_self", "message_self");
@@ -1200,6 +1278,7 @@ public class ServerActivity extends Activity implements
     private void openPrivateChat(int userId) {
         privateTargetId = userId;
         privateChatOpen = true;
+        cancelDirectMessageNotification(userId);
         if (privateListPage != null) {
             privateListPage.setVisibility(View.GONE);
         }
@@ -2436,41 +2515,55 @@ public class ServerActivity extends Activity implements
         handler.post(videoTick);
     }
 
-    /** Takes the newest camera frame of the watched user and shows it. */
-    private void pumpUserVideo() {
-        if (videoDialog == null || videoImageView == null || ttclient == null
-                || videoTargetId <= 0) {
-            return;
+    /** Reads the newest camera frame of a user and turns it into a Bitmap. */
+    private Bitmap readUserVideoBitmap(int uid, Bitmap reuse) {
+        if (ttclient == null || uid <= 0) {
+            return null;
         }
         try {
             VideoFrame frame = null;
             VideoFrame next;
-            while ((next = ttclient.acquireUserVideoCaptureFrame(videoTargetId)) != null) {
+            while ((next = ttclient.acquireUserVideoCaptureFrame(uid)) != null) {
                 frame = next;
             }
             if (frame == null || frame.frameBuffer == null
                     || frame.nWidth <= 0 || frame.nHeight <= 0
                     || frame.frameBuffer.length < frame.nWidth * frame.nHeight * 4) {
-                if (videoStatusView != null
-                        && SystemClock.elapsedRealtime() - videoLastFrameAt > 3000) {
-                    videoStatusView.setVisibility(View.VISIBLE);
-                    videoStatusView.setText("No video yet. The camera may be off.");
-                }
-                return;
+                return null;
             }
             convertBgraToRgba(frame.frameBuffer);
-            if (videoBitmap == null || videoBitmap.getWidth() != frame.nWidth
-                    || videoBitmap.getHeight() != frame.nHeight) {
-                videoBitmap = Bitmap.createBitmap(frame.nWidth, frame.nHeight,
+            Bitmap bmp = reuse;
+            if (bmp == null || bmp.getWidth() != frame.nWidth
+                    || bmp.getHeight() != frame.nHeight) {
+                bmp = Bitmap.createBitmap(frame.nWidth, frame.nHeight,
                         Bitmap.Config.ARGB_8888);
             }
-            videoBitmap.copyPixelsFromBuffer(ByteBuffer.wrap(frame.frameBuffer));
-            videoLastFrameAt = SystemClock.elapsedRealtime();
-            videoImageView.setImageBitmap(videoBitmap);
-            if (videoStatusView != null) {
-                videoStatusView.setVisibility(View.GONE);
-            }
+            bmp.copyPixelsFromBuffer(ByteBuffer.wrap(frame.frameBuffer));
+            return bmp;
         } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** Takes the newest camera frame of the watched user and shows it. */
+    private void pumpUserVideo() {
+        if (videoDialog == null || videoImageView == null || videoTargetId <= 0) {
+            return;
+        }
+        Bitmap bmp = readUserVideoBitmap(videoTargetId, videoBitmap);
+        if (bmp == null) {
+            if (videoStatusView != null
+                    && SystemClock.elapsedRealtime() - videoLastFrameAt > 3000) {
+                videoStatusView.setVisibility(View.VISIBLE);
+                videoStatusView.setText("No video yet. The camera may be off.");
+            }
+            return;
+        }
+        videoBitmap = bmp;
+        videoLastFrameAt = SystemClock.elapsedRealtime();
+        videoImageView.setImageBitmap(bmp);
+        if (videoStatusView != null) {
+            videoStatusView.setVisibility(View.GONE);
         }
     }
 
@@ -2495,6 +2588,176 @@ public class ServerActivity extends Activity implements
                 }
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    // ---- Live cameras on the People page ----
+
+    private void refreshLiveVideosLayout() {
+        if (liveVideoBox == null || liveVideoScroll == null) {
+            return;
+        }
+        int myId = ttclient != null ? ttclient.getMyUserID() : 0;
+        List<Integer> ids = new ArrayList<>();
+        List<User> camUsers = new ArrayList<>();
+        if (myChannelId > 0) {
+            for (User u : usersInChannel(myChannelId)) {
+                if (u.nUserID != myId
+                        && (u.uUserState & UserState.USERSTATE_VIDEOCAPTURE) != 0) {
+                    ids.add(u.nUserID);
+                    camUsers.add(u);
+                }
+            }
+        }
+        if (!ids.equals(liveVideoIds)) {
+            liveVideoIds.clear();
+            liveVideoIds.addAll(ids);
+            liveVideoViews.clear();
+            liveVideoBitmaps.clear();
+            liveVideoBox.removeAllViews();
+            for (User u : camUsers) {
+                addLiveVideoTile(u);
+            }
+        }
+        if (ids.isEmpty()) {
+            liveVideoScroll.setVisibility(View.GONE);
+            stopLiveVideos();
+        } else {
+            liveVideoScroll.setVisibility(View.VISIBLE);
+            startLiveVideos();
+        }
+    }
+
+    private void addLiveVideoTile(final User u) {
+        final int uid = u.nUserID;
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setPadding(dp(4), 0, dp(4), dp(2));
+        tile.setLayoutParams(new LinearLayout.LayoutParams(dp(170),
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView name = new TextView(this);
+        name.setText(displayName(u));
+        name.setTextColor(0xFFE0E0E0);
+        name.setTextSize(12);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        tile.addView(name);
+
+        ImageView image = new ImageView(this);
+        image.setBackgroundColor(0xFF000000);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setContentDescription("Camera video from " + displayName(u));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(162), dp(120));
+        ilp.topMargin = dp(2);
+        tile.addView(image, ilp);
+
+        tile.setClickable(true);
+        tile.setFocusable(true);
+        tile.setContentDescription("Camera video from " + displayName(u) + ". Tap to open.");
+        tile.setOnClickListener(v -> {
+            User live = users.get(uid);
+            if (live != null) {
+                showUserVideo(live);
+            }
+        });
+        liveVideoBox.addView(tile);
+        liveVideoViews.put(uid, image);
+        try {
+            ttclient.doSubscribe(uid, Subscription.SUBSCRIBE_VIDEOCAPTURE);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void startLiveVideos() {
+        if (liveVideoRunning || !activityResumed || currentTab != 2) {
+            return;
+        }
+        liveVideoRunning = true;
+        handler.removeCallbacks(liveVideoTick);
+        handler.post(liveVideoTick);
+    }
+
+    private void stopLiveVideos() {
+        liveVideoRunning = false;
+        handler.removeCallbacks(liveVideoTick);
+    }
+
+    private void updateLiveVideos() {
+        if (ttclient == null || liveVideoIds.isEmpty()) {
+            return;
+        }
+        for (int uid : new ArrayList<>(liveVideoIds)) {
+            ImageView image = liveVideoViews.get(uid);
+            if (image == null) {
+                continue;
+            }
+            Bitmap bmp = readUserVideoBitmap(uid, liveVideoBitmaps.get(uid));
+            if (bmp != null) {
+                liveVideoBitmaps.put(uid, bmp);
+                image.setImageBitmap(bmp);
+            }
+        }
+    }
+
+    // ---- Direct message notifications ----
+
+    private static final String DM_CHANNEL = "collidertalk_direct_messages";
+    private static final String DM_NOTIFICATION_TAG = "collidertalk_direct_message";
+
+    private void notifyDirectMessage(int fromUserId, String senderName, String text) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm == null) {
+                return;
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(DM_CHANNEL,
+                        "Direct messages", NotificationManager.IMPORTANCE_HIGH);
+                ch.setDescription("Shows when another user sends you a direct message");
+                ch.enableVibration(false);
+                ch.setVibrationPattern(null);
+                ch.enableLights(false);
+                ch.setSound(null, null);
+                nm.createNotificationChannel(ch);
+            }
+            Intent open = new Intent(this, ServerActivity.class);
+            if (getIntent() != null) {
+                open.putExtras(getIntent());
+            }
+            open.putExtra("open_private_user", fromUserId);
+            open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pi = PendingIntent.getActivity(this, 20000 + fromUserId, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            String shortText = text == null ? "" : text.replace("\n", " ").trim();
+            Notification.Builder b = android.os.Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, DM_CHANNEL)
+                    : new Notification.Builder(this);
+            b.setSmallIcon(R.drawable.ic_chat)
+                    .setContentTitle("New message from " + senderName)
+                    .setContentText(shortText.isEmpty() ? "Direct message" : shortText)
+                    .setStyle(new Notification.BigTextStyle().bigText(shortText))
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setCategory(Notification.CATEGORY_MESSAGE)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE);
+            nm.notify(DM_NOTIFICATION_TAG, fromUserId, b.build());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void cancelDirectMessageNotification(int userId) {
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) {
+                nm.cancel(DM_NOTIFICATION_TAG, userId);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -3007,7 +3270,9 @@ public class ServerActivity extends Activity implements
     private void rebuildAll() {
         rebuildChannelList();
         rebuildVoiceGrid();
-        if (currentTab == 4) {
+        if (currentTab == 2) {
+            refreshLiveVideosLayout();
+        } else if (currentTab == 4) {
             rebuildMediaPage();
         } else if (currentTab == 5) {
             rebuildFilesPage();
@@ -5211,6 +5476,16 @@ public class ServerActivity extends Activity implements
             }
         }
         stopWatchingUserVideo();
+        stopLiveVideos();
+        liveVideoIds.clear();
+        liveVideoViews.clear();
+        liveVideoBitmaps.clear();
+        if (liveVideoBox != null) {
+            liveVideoBox.removeAllViews();
+        }
+        if (liveVideoScroll != null) {
+            liveVideoScroll.setVisibility(View.GONE);
+        }
         updateCallButtons();
         users.clear();
         channels.clear();
@@ -5273,7 +5548,12 @@ public class ServerActivity extends Activity implements
         } else {
             setStatus("Logged in. Tap a channel to join.");
         }
-        if (currentTab == 7) {
+        if (pendingPrivateOpen > 0) {
+            int uid = pendingPrivateOpen;
+            pendingPrivateOpen = 0;
+            showTab(3);
+            openPrivateChat(uid);
+        } else if (currentTab == 7) {
             rebuildManagementPage();
         }
     }
@@ -5428,11 +5708,19 @@ public class ServerActivity extends Activity implements
             if (uid <= 0) {
                 uid = msg.nFromUserID;
             }
+            if (mine && isRecentOwnPrivateLine(uid, msg.szMessage, now)) {
+                return;
+            }
             addPrivateLine(uid, new ChatLine(LINE_PRIVATE, mine, name, msg.szMessage, now,
                     msg.nFromUserID));
             if (!mine) {
                 playSound("private_message", "private_message");
                 speakEvent("Private message from " + name);
+                boolean viewing = activityResumed && currentTab == 3 && privateChatOpen
+                        && privateTargetId == msg.nFromUserID;
+                if (!viewing) {
+                    notifyDirectMessage(msg.nFromUserID, name, msg.szMessage);
+                }
             }
         } else if (msg.nMsgType == TextMsgType.MSGTYPE_BROADCAST) {
             addGlobalLine(new ChatLine(LINE_BROADCAST, mine, name, msg.szMessage, now,

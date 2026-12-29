@@ -258,6 +258,24 @@
             android:orientation="vertical"
             android:visibility="gone">
 
+            <!-- Live cameras of other users in the channel -->
+            <HorizontalScrollView
+                android:id="@+id/liveVideoScroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/liveVideoBox"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:paddingStart="8dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="8dp" />
+            </HorizontalScrollView>
+
             <ScrollView
                 android:id="@+id/voiceScroll"
                 android:layout_width="match_parent"
