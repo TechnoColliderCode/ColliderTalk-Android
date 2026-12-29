@@ -93,6 +93,10 @@ You can also watch a camera from these places:
 - The **Media** icon shows a Camera row. Tap **Watch camera**.
 - In user properties, tap **Watch camera** when the user has the camera on.
 
+Your own camera also shows in the live camera strip on **People** when it is on.
+Tap your tile to see your camera preview. Your user tile shows **Camera on**.
+The app now stops the camera if the server does not accept the video stream.
+
 The video closes by itself when the connection is lost.
 
 ## Direct message notifications

@@ -2349,6 +2349,13 @@ public class ServerActivity extends Activity implements
             return;
         }
         try {
+            Channel ch = channels.get(myChannelId);
+            if (ch != null && !isUserTransmitAllowed(ch, ttclient.getMyUserID(),
+                    StreamType.STREAMTYPE_VIDEOCAPTURE)) {
+                Toast.makeText(this, "This channel does not allow camera video.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
             VideoCaptureDevice dev = firstRealCameraDevice();
             if (dev == null) {
                 showCameraUnsupported();
@@ -2396,6 +2403,7 @@ public class ServerActivity extends Activity implements
             appendChat("[camera] Camera is on");
             updateCallButtons();
             rebuildMediaPage();
+            scheduleRebuild();
             handler.postDelayed(this::verifyCameraStarted, 3000);
         } catch (Throwable t) {
             Toast.makeText(this, "Camera failed: " + t.getMessage(),
@@ -2415,11 +2423,11 @@ public class ServerActivity extends Activity implements
         } catch (Throwable ignored) {
         }
         boolean tx = (flags & ClientFlag.CLIENT_TX_VIDEOCAPTURE) != 0;
-        boolean ready = (flags & ClientFlag.CLIENT_VIDEOCAPTURE_READY) != 0;
-        if (!tx && !ready) {
+        if (!tx) {
             stopCamera();
-            appendChat("[camera] Camera could not start");
-            Toast.makeText(this, "Camera could not start.", Toast.LENGTH_LONG).show();
+            appendChat("[camera] Camera could not start: the server did not accept camera video");
+            Toast.makeText(this, "Camera could not start. The server did not accept camera video.",
+                    Toast.LENGTH_LONG).show();
         }
     }
 
@@ -2445,6 +2453,7 @@ public class ServerActivity extends Activity implements
             appendChat("[camera] Camera is off");
             updateCallButtons();
             rebuildMediaPage();
+            scheduleRebuild();
         }
     }
 
@@ -2464,7 +2473,15 @@ public class ServerActivity extends Activity implements
 
     /** Opens a live view of another user's camera. */
     private void showUserVideo(User u) {
-        if (u == null || ttclient == null) {
+        if (u == null) {
+            return;
+        }
+        showVideoWindow(u.nUserID, displayName(u));
+    }
+
+    /** Opens a camera view. A user ID of 0 shows my own camera preview. */
+    private void showVideoWindow(int uid, String name) {
+        if (ttclient == null) {
             return;
         }
         if (videoDialog != null) {
@@ -2474,8 +2491,8 @@ public class ServerActivity extends Activity implements
             }
             stopWatchingUserVideo();
         }
-        videoTargetId = u.nUserID;
-        videoTargetName = displayName(u);
+        videoTargetId = uid;
+        videoTargetName = name == null ? "" : name;
         videoLastFrameAt = SystemClock.elapsedRealtime();
         videoBitmap = null;
 
@@ -2486,7 +2503,7 @@ public class ServerActivity extends Activity implements
         ImageView image = new ImageView(this);
         image.setBackgroundColor(0xFF000000);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        image.setContentDescription("Camera video from " + videoTargetName);
+        image.setContentDescription("Camera video: " + videoTargetName);
         box.addView(image, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(260)));
         videoImageView = image;
@@ -2500,9 +2517,11 @@ public class ServerActivity extends Activity implements
         box.addView(status);
         videoStatusView = status;
 
-        try {
-            ttclient.doSubscribe(videoTargetId, Subscription.SUBSCRIBE_VIDEOCAPTURE);
-        } catch (Throwable ignored) {
+        if (uid > 0) {
+            try {
+                ttclient.doSubscribe(uid, Subscription.SUBSCRIBE_VIDEOCAPTURE);
+            } catch (Throwable ignored) {
+            }
         }
         videoDialog = new AlertDialog.Builder(this)
                 .setTitle("Camera - " + videoTargetName)
@@ -2517,7 +2536,7 @@ public class ServerActivity extends Activity implements
 
     /** Reads the newest camera frame of a user and turns it into a Bitmap. */
     private Bitmap readUserVideoBitmap(int uid, Bitmap reuse) {
-        if (ttclient == null || uid <= 0) {
+        if (ttclient == null || uid < 0) {
             return null;
         }
         try {
@@ -2547,7 +2566,7 @@ public class ServerActivity extends Activity implements
 
     /** Takes the newest camera frame of the watched user and shows it. */
     private void pumpUserVideo() {
-        if (videoDialog == null || videoImageView == null || videoTargetId <= 0) {
+        if (videoDialog == null || videoImageView == null) {
             return;
         }
         Bitmap bmp = readUserVideoBitmap(videoTargetId, videoBitmap);
@@ -2599,13 +2618,17 @@ public class ServerActivity extends Activity implements
         }
         int myId = ttclient != null ? ttclient.getMyUserID() : 0;
         List<Integer> ids = new ArrayList<>();
-        List<User> camUsers = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        if (cameraOn) {
+            ids.add(0);
+            names.add("You");
+        }
         if (myChannelId > 0) {
             for (User u : usersInChannel(myChannelId)) {
                 if (u.nUserID != myId
                         && (u.uUserState & UserState.USERSTATE_VIDEOCAPTURE) != 0) {
                     ids.add(u.nUserID);
-                    camUsers.add(u);
+                    names.add(displayName(u));
                 }
             }
         }
@@ -2615,8 +2638,8 @@ public class ServerActivity extends Activity implements
             liveVideoViews.clear();
             liveVideoBitmaps.clear();
             liveVideoBox.removeAllViews();
-            for (User u : camUsers) {
-                addLiveVideoTile(u);
+            for (int i = 0; i < ids.size(); i++) {
+                addLiveVideoTile(ids.get(i), names.get(i));
             }
         }
         if (ids.isEmpty()) {
@@ -2628,8 +2651,7 @@ public class ServerActivity extends Activity implements
         }
     }
 
-    private void addLiveVideoTile(final User u) {
-        final int uid = u.nUserID;
+    private void addLiveVideoTile(final int uid, String label) {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setPadding(dp(4), 0, dp(4), dp(2));
@@ -2637,7 +2659,7 @@ public class ServerActivity extends Activity implements
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView name = new TextView(this);
-        name.setText(displayName(u));
+        name.setText(label);
         name.setTextColor(0xFFE0E0E0);
         name.setTextSize(12);
         name.setSingleLine(true);
@@ -2647,25 +2669,31 @@ public class ServerActivity extends Activity implements
         ImageView image = new ImageView(this);
         image.setBackgroundColor(0xFF000000);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        image.setContentDescription("Camera video from " + displayName(u));
+        image.setContentDescription("Camera video: " + label);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(162), dp(120));
         ilp.topMargin = dp(2);
         tile.addView(image, ilp);
 
         tile.setClickable(true);
         tile.setFocusable(true);
-        tile.setContentDescription("Camera video from " + displayName(u) + ". Tap to open.");
+        tile.setContentDescription("Camera video: " + label + ". Tap to open.");
         tile.setOnClickListener(v -> {
-            User live = users.get(uid);
-            if (live != null) {
-                showUserVideo(live);
+            if (uid == 0) {
+                showVideoWindow(0, "Your camera");
+            } else {
+                User live = users.get(uid);
+                if (live != null) {
+                    showUserVideo(live);
+                }
             }
         });
         liveVideoBox.addView(tile);
         liveVideoViews.put(uid, image);
-        try {
-            ttclient.doSubscribe(uid, Subscription.SUBSCRIBE_VIDEOCAPTURE);
-        } catch (Throwable ignored) {
+        if (uid > 0) {
+            try {
+                ttclient.doSubscribe(uid, Subscription.SUBSCRIBE_VIDEOCAPTURE);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -3641,11 +3669,18 @@ public class ServerActivity extends Activity implements
         boolean talking = (u.uUserState & 1) != 0;
         boolean muted = (u.uUserState & UserState.USERSTATE_MUTE_VOICE) != 0;
         sb.append("\nMicrophone: ").append(talking ? "Talking" : (muted ? "Muted" : "On"));
+        if (isMe) {
+            sb.append("\nCamera: ").append(cameraOn ? "On" : "Off");
+        }
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle(displayName(u) + (isMe ? " (you)" : ""))
                 .setMessage(sb.toString())
                 .setPositiveButton("Close", null);
-        if (!isMe) {
+        if (isMe) {
+            if (cameraOn) {
+                b.setNegativeButton("View my camera", (d, w) -> showVideoWindow(0, "Your camera"));
+            }
+        } else {
             b.setNeutralButton("Message", (d, w) -> openPrivateWith(u));
             if ((u.uUserState & UserState.USERSTATE_VIDEOCAPTURE) != 0) {
                 b.setNegativeButton("Watch camera", (d, w) -> showUserVideo(u));
@@ -3797,8 +3832,8 @@ public class ServerActivity extends Activity implements
                 message.setVisibility(View.GONE);
             }
 
-            boolean hasCamera = !isMe
-                    && (u.uUserState & UserState.USERSTATE_VIDEOCAPTURE) != 0;
+            boolean hasCamera = isMe ? cameraOn
+                    : (u.uUserState & UserState.USERSTATE_VIDEOCAPTURE) != 0;
             int modeBits = u.nStatusMode & 0xFF;
             String modeText = "";
             if ((modeBits & STATUSMODE_AWAY) != 0) {
@@ -3827,12 +3862,16 @@ public class ServerActivity extends Activity implements
                 tileDesc.append(", ").append(modeText);
             }
             if (hasCamera) {
-                tileDesc.append(", tap to watch");
+                tileDesc.append(isMe ? ", tap to see your camera" : ", tap to watch");
                 tile.setClickable(true);
                 tile.setFocusable(true);
                 tile.setOnClickListener(v -> {
-                    User live = users.get(u.nUserID);
-                    showUserVideo(live != null ? live : u);
+                    if (isMe) {
+                        showVideoWindow(0, "Your camera");
+                    } else {
+                        User live = users.get(u.nUserID);
+                        showUserVideo(live != null ? live : u);
+                    }
                 });
             }
             tile.setContentDescription(tileDesc.toString());
