@@ -87,7 +87,6 @@
         android:layout_height="44dp"
         android:background="@color/bg_secondary"
         android:fillViewport="false"
-        android:horizontalScrollBarEnabled="false"
         android:scrollbars="none">
 
         <LinearLayout
